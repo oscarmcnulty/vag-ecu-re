@@ -251,14 +251,14 @@ Traced in full for the ESP9 in `../4G0907379AD_0400/docs/can_e2e.md`; the Q5 sid
 | | Q5 `8R0907379BG` (ESP8) | C7 `4G0907379AD` (ESP9) |
 |---|---|---|
 | core | ARMv5-class, mostly ARM | ARMv7, mostly Thumb-2 |
-| load base | `0x0` | **`0x18000`** |
+| load base | `0x8014` (project loads the `.bin` at 0) | **`0x18000`** |
 | RAM | `0x00400000` | `0x08000000` |
 | analysable | whole image | 62 % (rest encrypted) |
 | OS | none evident | **AUTOSAR/OSEK** (every ISR wrapped in enter/exit hooks) |
 | interrupts | — | vectored controller @`0xFFFFFE04`, table @`0x133ff8` |
-| CAN dispatch | message-id array `0xafae0` + `{id,ptr}` descriptors `0xb33cc`, TX scheduler `0x5bfc` → per-message pack handler via trampoline `0xa2428` | per-frame composer functions calling a shared E2E wrapper; message-object config not yet located |
-| signal bit-work | `com_signal_compose 0x6b00` | generic `sig_pack 0x10129c` / `sig_unpack 0x10138a` |
-| E2E | CRC8H2F table present (`0xb4800`) | explicit 5-function E2E library `0x118038–0x1180b2` |
+| CAN dispatch | message-id array `0xafae0` + mailbox table `0xaea30`, TX scheduler `0x5bfc`; packers not located | per-frame composer functions calling a shared E2E wrapper; message-object config not yet located |
+| signal bit-work | `com_rx_unpack 0x6b00` (receive) | generic `sig_pack 0x10129c` / `sig_unpack 0x10138a` |
+| E2E | CRC8H2F table (`0xb4800`), used by `0x70ec0` and `0x8c37c` | explicit 5-function E2E library `0x118038–0x1180b2` |
 | checksums | XOR (verified on-car seeds) | **both**: XOR *and* CRC8H2F, chosen per frame |
 
 The practical upshot for openpilot: the newer ESP still uses the **same MLB XOR checksum**

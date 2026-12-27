@@ -33,49 +33,10 @@ Runs after `04_fix` (which clears code units in `0xa2000-0x110000`, so it must c
 The two-block layout (seg1/config at delta 0, seg2 at delta +3) makes every cross-reference
 resolve: seg1↔seg2 calls (PC-relative) and absolute RAM refs both come out correct.
 
-## What it unblocks — the comfort (type2) channel, traced inward
-With seg2 decompiling, the comfort channel resolves through the COM stack:
-- Comfort CAN request = `0x405462` = **control block `0x40545a` + 8** (COM writes `dest+8`).
-- Message block `0x40542c`; received-signal pool `0x405668` (per-message `0x1e0`-byte slots).
-- Deserialized by `FUN_000f9948` (a 4-phase driver: phases 0-3 call `FUN_000f9bc8` / `FUN_000fa580`
-  / `FUN_000fb328` / `FUN_000fa23c`; phase 3 `FUN_000fa23c` fills the comfort block from the pool
-  and calls the commit helpers `FUN_000fb474` / `FUN_000fb3a0` with a signal handle).
-- `decel_stage_writer` (0x57044, seg1) then reads `0x405462` → the comfort decel source
-  (`decel_paths.md`).
+## What it holds
+KWP2000 handlers and a set of table-driven message deserialisers, for example `FUN_000f9948` (four phases, received pool `0x405668`, message
+block `0x40542c`). Those drivers have no reference anywhere in flash; they are called through RAM pointers set at start-up.
+Of the brake requests, none passes through this region (`decel_paths.md` §2).
 
-## The remaining hop and why it is NOT a static pointer walk (established this session)
-The last edge is COM-message → CAN-id. It turns out the ESP8 COM RX dispatch has **no static
-representation to walk**:
-- The per-message deserializer drivers (`FUN_000f9948` for comfort, and its 4 phase functions
-  `f9bc8`/`fa580`/`fb328`/`fa23c`) have **zero references of any kind** in the whole 1.26 MB image —
-  no absolute pointer, no direct `BL`, no `ADR`. They are invoked through **RAM function pointers
-  wired at init by PC-relative computation**, so nothing in flash names them. Verified exhaustively.
-- The deserializers hardcode their own control block / message block as literals (comfort =
-  control `0x40545a`, block `0x40542c`, pool `0x405668`), but those addresses appear in **no config
-  record** — the message↔handle↔CAN-id association lives only in the runtime **object table**
-  (`*0x4069b4 = 0x40a1a8`), which is built at init and is the pack's long-standing runtime blocker.
-
-### Receive tables decoded (real CAN-ids), `decode/mailbox_map.py`
-- HW mailbox `0xaea38` (31 recs): handle↔mailbox, mask-filtered. **EPB_01 = CAN `0x104` → handle
-  `0x25b`** (exact, on-car confirmed) is the one solid anchor. The other handles filter by mask, so
-  handle→exact-CAN-id is not 1:1 here.
-- msg-cfg `0xa9fc0`: real CAN-ids → 4-byte status slots (ACC_10 `0x117` → `0x404588`); 0x117+ range.
-- receive-filter array `0xafae0` (u32 CAN-ids): the `0x100–0x116`/`0xf8–0x103`/`0x115` cluster.
-  **`0x10d` is NOT present** — the ESP8 does not receive CAN `0x10d`, so the pack's earlier
-  "type2 comfort = ACC_05 (0x10d)" is not supported by the receive filter and needs revisiting
-  (the received ACC/comfort candidate is among `0x100–0x10c`).
-
-### Two ways to close it (unchanged in kind, now precisely scoped)
-1. **Materialize the object table `0x40a1a8`** (handle→descriptors→buffers) by emulating the seg1
-   builder chain (`FUN_0008db80` → bump allocator `FUN_0006b936`) with the config roots seeded —
-   then `objtable[handle]` gives each message's buffers, and the mailbox gives its CAN-id. This is
-   the canonical close; prior one-shot emulation forks stalled on the per-message loop.
-2. **Bench RAM read** of `0x40a1a8` + the control blocks (minutes) — hands over the same map.
-Per channel, once the handle→buffer map exists: type2 comfort = control `0x40545a`/block `0x40542c`;
-type4 ANB = builder `0x4bf3c` fed via `radar_msg_signal_proc` 0x2c554 / `anb_signal_conditioning`
-0x3bf58; type1 = internal (0x2b568/0x43228/0x45060/0x474bc); type5 = inactive.
-
-## Follow-on
-`CODE_HI` in `ecu.conf`/`variant.conf` is annotated: real code extends to ~`0x106000`. The seg2
-corpus is now committed-reproducible, so re-opening the object-table builder (now fully
-decompiled) is the next concrete step toward the four exact CAN bindings.
+## Configuration
+`CODE_HI` in `ecu.conf`/`variant.conf` is annotated: real code extends to about `0x106000`.

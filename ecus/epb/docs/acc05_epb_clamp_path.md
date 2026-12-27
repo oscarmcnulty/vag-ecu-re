@@ -5,7 +5,7 @@ signal, its value semantics, and the sequence for holding a stop past the ESP hy
 Everything below is traced from the firmware image (functions named in `analysis/symbols.csv`,
 decode diagram in `swc_dispatch_resolved.md`); items marked **[bench]** are the few hops that
 static analysis can't close. Companion: `RE_findings.md` §11/§24/§25,
-`../../esp8/8R0907379BG/docs/verf_guard_and_dtc.md`, `standstill_release_timer.md`.
+`../../esp8/8R0907379BG/docs/autohold_and_standstill_handoff.md`, `decel_paths.md` §6 (same folder).
 
 ## TL;DR — answers to the three questions
 
@@ -113,15 +113,15 @@ immediately releases (vs. needing an explicit open) is a bench check.
   EPB's COM layer accepts it.
 - **Why ACC_05 and not an ESP_05 spoof:** `ESP_Anforderung_EPB` is the ABS's *own* broadcast
   signal; rewriting only the bus2 copy leaves the ABS still broadcasting `anf=0` while the EPB
-  sees `anf=2` → the ESP↔EPB consistency check fails → the ABS sets `verf=0` (this was the
-  original "value-2" failure). `ACC_Betaetigung_EPB` is qualified by the ACC status field, **not**
+  sees `anf=2`. On car this was followed by `verf=0` (the original "value-2" failure); an ESP↔EPB
+  consistency check is the likely reason, not traced. `ACC_Betaetigung_EPB` is qualified by the ACC status field, **not**
   by ESP consistency, so injecting ACC_05 to the EPB does not trip that check. See
-  `../../esp8/8R0907379BG/docs/verf_guard_and_dtc.md` (architectural note).
+  `../../esp8/8R0907379BG/docs/autohold_and_standstill_handoff.md`.
 
 ## Sequencing recipe for extended standstill
 
-1. **Approach/stop:** ESP hydraulic holds (reactive); its standstill-release timer is ~5.8 s
-   (`standstill_release_timer.md`).
+1. **Approach/stop:** ESP hydraulic holds while EPB_01 requests it, for ~5.7 s
+   (ESP8 `decel_paths.md` §6).
 2. **Before/at that timeout:** assert `ACC_05` byte 7 `bit4 = 1` (correct counter + checksum),
    with the qualifier field set, and **hold it continuously**.
 3. **Confirm the handoff:** watch `EPB_01` (`0x104`): status → closed and Spannkraft ramps 2→17

@@ -17,22 +17,12 @@ install unicorn capstone`.
    writes only RAM (0x408xxx). Confirms mode-4 ⇒ flat setpoints end-to-end.
 4. **Calibration init** (`exp_calib.py`): `variant_cfg_select` (0x872cc) populates the calib
    pointers (0x40081c…) into flash calib blocks — per-variant at **0xb0510 / 0xb0bc4 / 0xb1278 /
-   0xb192c** for codes 6/10/0x10/0x11. So calibration lives at 0xb0510–0xb1fbc, selected by variant.
+   0xb192c** for codes 6/10/0x10/0x11. These are flash addresses (subtract 0x8014 for the `.bin`, see `RE_findings.md`); this
+   car uses 0x11, fixed at compile time.
 
-## The two boundaries — why even emulation can't fully close them from THIS image
-- **Reset vector @0x0 = `b #0` (self-loop filler).** The **SBOOT bootloader is absent** from this ASW
-  image (consistent with the FRF lacking SBOOT). SBOOT is what (a) initializes the peripheral/SFR
-  block and (b) populates the runtime COM buffer pointers. Therefore:
-  - **Peripheral/valve MMIO map cannot be recovered by boot-emulation** — there is no boot code here
-    to watch configure the SFRs. The `ecd_actuation_pipeline` computes pressure demands into RAM
-    (0x408xxx); the valve/pump driver is a **separate high-rate task** not reached from that entry,
-    and its MMIO target is set up by SBOOT.
-  - **The per-message CAN→signal buffer binding** depends on the same runtime COM buffer pointers.
-- To close either: obtain **SBOOT** (bench/BDM dump — see [[esp8-abs-firmware]]) and emulate the full
-  boot, or use JTAG/BDM on a live ECU. Static analysis + ASW-only emulation cannot.
+5. **CAN brake requests** (`exp_epb_executor.py`, correct flash base): EPB_01 and TSK_02 from received value to arbiter winner, the
+   15 km/h cut-off of TSK_02, the standstill-hold level and the hold limit. Results in `decel_paths.md`.
 
-## Bottom line for openpilot
-The **control behaviour** — which message brakes, gated vs not, priority, ramp vs flat, and that
-ACC_10/ANB drives a flat mode-4 step below 15 km/h — is now **empirically proven**, not just traced.
-That is what the below-15 smoothing work needs. The unresolved edges (exact solenoid registers,
-per-signal CAN binding) are blocked by the missing SBOOT, not by analysis effort.
+## Limits
+- `Emu` loads the image at 0, so code that dereferences flash pointers reads the wrong bytes. Use `EmuTrue` for calibration or tables.
+- The bootloader is not in the image. A full start-up cannot be emulated, so peripherals and the valve drivers' set-up are not covered.

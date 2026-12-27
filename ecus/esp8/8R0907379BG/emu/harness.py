@@ -10,7 +10,8 @@ import capstone
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.join(HERE, "..", "firmware", "8R0907379BG_0030.bin")
 
-FLASH_BASE = 0x0
+FLASH_BASE = 0x0        # project addresses are .bin offsets; see EmuTrue for real flash addresses
+SHIFT      = 0x8014     # flash address = .bin offset + SHIFT (block 0)
 RAM_BASE, RAM_SIZE     = 0x00400000, 0x00200000   # 0x400000-0x600000
 STACK_BASE, STACK_SIZE = 0x00300000, 0x00080000
 RET_MAGIC  = 0xFFFFFFF0
@@ -118,6 +119,23 @@ class Emu:
         for i in md.disasm(bytes(code), addr):
             print(f"    {addr:08x}: {i.mnemonic:8s} {i.op_str}")
             break
+
+class EmuTrue(Emu):
+    """Image at its real flash addresses: block 0 at 0x8014 (.bin offset 0), block 1 at 0x804000 (.bin offset 0xb8005).
+
+    Use this whenever the code dereferences a flash pointer (calibration, curves, tables): with Emu those reads hit the
+    wrong bytes. Callers keep passing project (.bin offset) code addresses; call() translates them.
+    """
+    def reset(self):
+        super().reset()
+        self.uc.mem_write(FLASH_BASE, b'\0' * 0x140000)
+        self.uc.mem_write(SHIFT, self.fw[:0xc0000 - SHIFT])
+        self.uc.mem_map(0x800000, 0x100000)
+        self.uc.mem_write(0x804000, self.fw[0xb8005:0xb8005 + 0x7c000])
+
+    def call(self, addr, args=(), thumb=None, **k):
+        if thumb is None: thumb = self.detect_thumb(addr)
+        return super().call(addr + SHIFT, args, thumb, **k)
 
 if __name__ == "__main__":
     # VALIDATION: ecd_emergency_pressure (0x9c788, Thumb) should copy the ANB request

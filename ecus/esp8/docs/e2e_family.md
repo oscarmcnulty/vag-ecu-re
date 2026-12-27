@@ -16,8 +16,8 @@ base `0x18000`.
 | `4G0907379H_0361` | `0x179eb4` | 3/24 | **24/24** |
 | `4G0907379AD_0400` | `0x133ff8` | 0/24 | **24/24** |
 
-The Q5 `8R0907379BG` **is** base `0x0` — its flash-pointer literals cluster in `0xa0000–0xb0000`,
-exactly where its CAN id array (`0xafae0`) and descriptor table (`0xb33cc`) live.
+The Q5 `8R0907379BG` has flash address = `.bin` offset + `0x8014`; its Ghidra project loads the `.bin` at 0. Evidence:
+`../8R0907379BG/docs/RE_findings.md`.
 
 ⚠ Any C7 address quoted before this correction (including in `c7_comparison.md` §4) is a **file
 offset**; add `0x18000` for the load address.
@@ -77,17 +77,14 @@ and `0x86`). The protected TX set never changed.
 
 | | Q5 `8R0907379BG` (ESP8) | C7 family (ESP-Premium and ESP9) |
 |---|---|---|
-| dispatch | flat u32 CAN-id array `0xafae0` + `{u16 id, u16 ptr}` descriptors `0xb33cc`; TX scheduler `0x5bfc` → trampoline `0xa2428` → per-message pack handler | per-frame signal composer → shared E2E wrapper → checksum library |
-| signal bit-work | `com_signal_compose 0x6b00`, one big table-driven function | generic `sig_pack` / `sig_unpack` primitives |
-| E2E | CRC8H2F table present (`0xb4800`) but **no code reference found** — the checksum site is still unlocated | explicit 5-function library, per-frame wrappers |
+| dispatch | flat u32 CAN-id array `0xafae0` + mailbox table `0xaea30`; TX scheduler `0x5bfc`; packers not located | per-frame signal composer → shared E2E wrapper → checksum library |
+| signal bit-work | `com_rx_unpack 0x6b00`, one large receive unpacker | generic `sig_pack` / `sig_unpack` primitives |
+| E2E | CRC8H2F table (`0xb4800`), used by `0x70ec0` and `0x8c37c` | explicit 5-function library, per-frame wrappers |
 | interrupts | different scheme | vectored controller, source byte `0xFFFFFE03` |
 
-**Open item:** the Q5's checksum computation site. Its bus frames definitely carry MLB XOR
-checksums (verified on-car), and the image contains the CRC8H2F table, but neither a literal
-pointer to that table nor an E2E-library-shaped function has been found. The likely explanation is
-that the ESP8 computes the seed from the CAN id (`hi^lo`) inside the table-driven composer instead
-of hardcoding per-frame constants — which would also explain why the magic-Startwert immediates
-(`0xAB`, `0xAA`) appear nowhere near CAN code in that image. Not yet proven.
+**Open item:** where the Q5 computes the MLB XOR checksum its frames carry (verified on-car). The CRC8H2F table is a separate
+matter: code points at it through flash address `0xbc814` (offset + 0x8014), from `0x70ec0` and `0x8c37c`; the earlier search missed
+this because it looked for the file offset.
 
 ## 5. Handled CAN ids vs the DBC
 

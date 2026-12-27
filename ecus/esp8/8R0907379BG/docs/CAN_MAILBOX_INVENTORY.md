@@ -92,7 +92,7 @@ CAN IDs with mask-based acceptance. Mailbox address encodes the slot: `base + sl
 | 3 | 0xE630 | 0x39C | 0x00000 | Gateway_05 | Gateway status |
 | 4 | 0xE640 | 0x395, 0x441 | 0x12729 | --, Getriebe_04 | NM-range IDs |
 | 5 | 0xE650 | 0x040 | 0x00000 | Airbag_01 | Airbag data |
-| 6 | 0xE660 | 0x10C | 0x00000 | TSK_02 | Torque request 2 |
+| 6 | 0xE660 | 0x10C | 0x00000 | TSK_02 | Comfort (cruise/ACC) brake request |
 | 7 | 0xE670 | 0x102, 0x117 | 0x12701 | Getriebe_03, ACC_10 | Gearbox + AEB/ANB frame |
 | 8 | 0xE680 | 0x11D, 0x114 | 0x126DD | LH_EPS_02, Motor_10 | EPS + motor data |
 | 9 | 0xE690 | 0x105, 0x104, 0x086 | 0x126BB | Motor_03, EPB_01, LWI_01 | Key RX messages |
@@ -168,7 +168,7 @@ These CAN IDs appear in both the ESP firmware config and `vw_mlb.dbc`.
 | 0x107 | Motor_04 | Motor_EDC17_D4 | RX | B | 8 | -- | Engine data 4 |
 | 0x109 | ACC_01 | Gateway_B8 | RX | B(sw) | 8 | -- | ACC control request |
 | 0x10B | LS_01 | Gateway_D4C7 | RX | B(sw) | 4 | -- | Light sensor |
-| 0x10C | TSK_02 | XXX | RX | B | 8 | -- | Torque structure request 2 |
+| 0x10C | TSK_02 | XXX | RX | B | 8 | -- | Comfort (cruise/ACC) brake request, `TSK_Verzoeg_Anf` |
 | 0x10D | ACC_05 | Gateway_D4C7 | RX | B(sw) | 8 | -- | ACC extended |
 | 0x111 | TSK_05 | Motor_EDC17_D4 | RX | B(sw) | 8 | -- | Torque structure 5 |
 | 0x114 | Motor_10 | Motor_EDC17_D4 | RX | B | 8 | -- | Motor data 10 |
@@ -382,8 +382,8 @@ lateral and longitudinal control on the Audi B8 Q5 / MLB platform.
 | 0x086 | LWI_01 | `LWI_Lenkradwinkel` (steering angle, 0.1 deg/bit), `LWI_VZ_Lenkradwinkel` (sign), `LWI_Lenkradw_Geschw` (steering rate) | RX | **Steering angle sensor** |
 | 0x11D | LH_EPS_02 | `EPS_Lenkmoment` (steering torque), `EPS_Bereitschaft` | RX | EPS torque + readiness |
 | 0x126 | HCA_01 | `HCA_Lenkmoment_Soll` (desired steering torque), `HCA_Funktionsstatus` | RX | **Lateral control input** (from front sensor) |
-| 0x117 | ACC_10 | `ANB_Zielbrems_Teilbrems_Verz_Anf` (AEB target decel), `ANB_*_Freigabe`, `AWV1_ECD_Anlauf` | RX | **AEB/ANB braking** (key for low-speed ACC) |
-| 0x109 | ACC_01 | `ACC_Sollbeschleunigung_Gradient` | RX | ACC comfort decel request |
+| 0x117 | ACC_10 | `ANB_Zielbrems_Teilbrems_Verz_Anf` (AEB target decel), `ANB_*_Freigabe` | RX | AEB/ANB braking; stopped at 15 km/h on car |
+| 0x109 | ACC_01 | `ACC_Sollbeschleunigung_Gradient` | RX | No brake request traced; comfort braking arrives as TSK_02 |
 
 ### Supplementary for openpilot
 
@@ -393,11 +393,11 @@ lateral and longitudinal control on the Audi B8 Q5 / MLB platform.
 | 0x081 | Motor_02 | `Motor_Moment_ist` (actual torque) | RX | Engine torque |
 | 0x082 | Getriebe_01 | `Getriebe_Gang_akt` (current gear) | RX | Transmission gear |
 | 0x102 | Getriebe_03 | `Getriebe_Anforderung` | RX | Transmission request |
-| 0x104 | EPB_01 | `EPB_Status`, `EPB_Verzoeg_Anf` | RX | Parking brake status |
+| 0x104 | EPB_01 | `EPB_Status`, `EPB_Verzoeg_Anf`, `EPB_Freig_Verzoeg_Anf` | RX | Parking brake status and **brake request down to standstill** |
 | 0x085 | SCU_01 | Steering column unit | RX | Column switch inputs |
 | 0x09F | LH_EPS_03 | EPS additional data | RX | EPS extended status |
 | 0x308 | ESP_04 | `ESP_m_Raddrehz` (wheel freq), `ABS_Lampe`, `ESP_Lampe`, `ESP_Wegimp_VA` | TX | Warning lamps + wheel impulse |
-| 0x10C | TSK_02 | Torque request | RX | Engine torque coordination |
+| 0x10C | TSK_02 | `TSK_Verzoeg_Anf`, `TSK_Freig_Verzoeg_Anf` | RX | Comfort brake request, ends at 15 km/h |
 
 ### Key openpilot observations
 
@@ -416,13 +416,12 @@ lateral and longitudinal control on the Audi B8 Q5 / MLB platform.
    values on the vehicle bus.
 
 4. **Brake pressure** is in ESP_05 (0x106): `ESP_Bremsdruck` (10-bit, 0.3 bar/bit).
-   **Braking decel request** enters via ACC_10 (0x117) for AEB/ANB and ACC_01 (0x109)
-   for comfort ACC. The ESP converts these into hydraulic actuation internally.
+   **Brake requests** enter via TSK_02 (0x10C, comfort), EPB_01 (0x104, works to standstill)
+   and ACC_10 (0x117, AEB/ANB). See `decel_paths.md`.
 
 5. **ECD availability** (the 15 km/h floor question) is ESP_05 bit 33
-   (`ECD_nicht_verfuegbar`). It originates in this ECU's firmware. The exact threshold
-   computation is traced to `FUN_0000a904` but the specific RAM-to-bit-packer path is
-   not yet fully resolved (see `docs/RE_findings.md`).
+   (`ECD_nicht_verfuegbar`). The threshold is the hard-coded `cmp #0x78` in
+   `ecd_speed_gate` (`ECD_path.md`).
 
 6. **HCA_01** (0x126) is the lateral control input from the front sensor (camera/radar).
    The ESP acts on `HCA_Lenkmoment_Soll` to provide lane-keep / heading control assist

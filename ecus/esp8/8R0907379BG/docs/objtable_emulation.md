@@ -10,7 +10,7 @@ the .rodata config; materialization needs DRIVING that multi-phase config-depend
 STATUS: emulation is the right path and pinned the table address, but full materialization needs a careful
 INCREMENTAL local harness driving each init phase with seeded config roots (not a one-shot fork - they
 stall). CLEAN ALTERNATIVE now precisely targeted: a bench RAM read of **0x40a1a8** (few KB) yields the
-whole object table incl EPB handle 0x25b -> settles H1/H2 directly.
+whole object table. (The brake messages do not need it: `com_routing_decoded.md`.)
 
 ## SESSION 2 (2026-09-19) — walker+dispatcher co-run cracked to the command-queue stage
 Reproducible in `emu/objtable_corun.py`. Advances the object-table build materially past prior

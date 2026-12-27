@@ -1,10 +1,8 @@
-# COM-init object-table build — architecture + why the CAN binding resists software-only (8R0907379BG)
+# COM-init object-table build — 8R0907379BG
 
-Goal: bind the 4 decel channels (and EPB) to their CAN frames purely in software. The decel
-channel buffers (comfort request `0x405462`, the ANB gate inputs, EPB `EPB_Verzoeg_Anf`) are
-**bulk COM signals** whose RAM buffers are assigned at init by the object-table allocator, not by a
-static flash table. So the binding runs through the object table `0x40a1a8` (`*0x4069b4`). This doc
-records how that table is built and why neither static parsing nor bounded emulation reconstructs it.
+How the object table at `0x40a1a8` (`*0x4069b4`) is built at start-up, and why neither static parsing nor bounded emulation has
+reconstructed it. It matters for table-driven messages such as network management; **the brake messages do not use it**
+(`com_routing_decoded.md`).
 
 ## The build is a config-driven bytecode interpreter (mapped this session)
 - **Dispatcher** `FUN_0008df52` (via wrapper `FUN_0008e0aa`, called from the 3 task loops
@@ -46,37 +44,9 @@ Materialize `0x40a1a8` by driving the **full startup COM-init**, which requires:
 **config-walker command-feed** function (the one that reads the flash config via the RAM base
 pointers and writes `0x4069a8`/staging each phase) and running it in lockstep with the dispatcher,
 or (2) recovering that walker's RAM base pointers (extend `capture_ram_bases.py`) and its flash
-config cursor, then statically replaying the interpreter. Once `objtable[handle]` resolves,
-`objtable[0x25b]` (EPB) and the comfort/ANB handles give their buffers, and the decoded mailbox
-(`decode/mailbox_map.py`, EPB `0x104↔0x25b` anchor) closes each channel to a CAN-id.
+config cursor, then statically replaying the interpreter. Once `objtable[handle]` resolves, each handle gives its buffers.
 
-## Firmly established regardless
-- Receive tables decoded (`decode/mailbox_map.py`): EPB = CAN `0x104` → handle `0x25b`; ACC_10 =
-  `0x117`; **CAN `0x10d` is NOT in the receive filter `0xafae0`** (the pack's "comfort = ACC_05
-  0x10d" needs revisiting; received comfort candidate is within `0x100–0x10c`).
-- Comfort deserializer chain (seg2): `FUN_000f9948`→`FUN_000fa23c` → message block `0x40542c`,
-  request `0x405462`; the deserializers are runtime-wired (no static pointer/branch to them).
-
----
-## UPDATE (2026-09-05) — decel-source reframe + emulation-path results
-
-### Reframe (verified): most decel authority is INTERNAL, not a received CAN value
-Re-tracing the producers shows the ESP computes most of its decel demand itself; CAN mainly
-supplies enable/freigabe gates, not the magnitude:
-- **type4 / ANB is internal.** `anb_target_filter` (0x8390c) verified header: the ANB target decel
-  is a PT1 filter over an **internal** input `0x407894` (computed by `FUN_0007da34` from ANB working
-  values / wheels, `anb_decel_from_wheels` 0x7c1d4) — no frame-RAM read; `0x40926c/0x40926e` are
-  private filter state, not received buffers. CAN provides the ANB enable/freigabe only.
-- **type1 is internal** (assembled from status/plausibility flags).
-- **type5 is inactive** (staging `0x403d6e` never written).
-- **type2 / comfort is the one channel with a received CAN decel VALUE** — the request `0x405462`
-  (control block `0x40545a`+8), deserialized by `FUN_000f9948`/`FUN_000fa23c` from received pool
-  `0x405668`. Its buffer is object-table-allocated, so its CAN-frame binding still needs the table.
-
-So "what the ESP actuates based on" is largely internal computation gated by CAN; the sole external
-decel-magnitude input to arbitrate is the ACC comfort request (type2).
-
-### Emulation path — why the object table won't materialize under the current harness
+## Emulation path — why the object table won't materialize under the current harness
 All in `emu/exp_*.py` (this session), all negative with a specific cause:
 - **From `_start` (0x8f440):** returns immediately — crt0 hands off via SBOOT context that is absent,
   so main()/COM-init is never reached (`*0x4069b4` stays 0). (`exp_startup.py`)
@@ -97,5 +67,4 @@ peripherals the init waits on** (the CAN controller `0xfff7exxx` mailbox status 
 the task tick does not diverge at `FUN_0009d2d6` and reaches the COM dispatcher across ticks. That is
 a bounded hardware-model (a handful of status registers returning "ready"), not a full SoC model —
 identify the exact status bits `FUN_0009d2d6` (and the next few blockers) poll, return them set, and
-let the cooperative COM-init run. Then `objtable[handle]` → buffers closes comfort (and EPB) to a
-CAN-id via `decode/mailbox_map.py`.
+let the cooperative COM-init run. 

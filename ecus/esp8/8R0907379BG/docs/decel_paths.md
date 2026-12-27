@@ -1,112 +1,131 @@
-# ESP deceleration control & the below-15 km/h braking path — 8R0907379BG
+# How the ESP8 brakes on request — 8R0907379BG (B8 Q5)
 
-Full static trace of the ESP8's deceleration-request pipeline, from CAN reception to the
-brake-pressure executors. Every function/address below is labelled in `symbols.csv` and
-reproducible via `ApplySymbols.java`. Where a link is **not** closable by static analysis
-(the AUTOSAR COM signal layer uses runtime index addressing) that is stated explicitly —
-no empirical inference is presented as a code fact.
+The canonical description of external deceleration requests: which CAN messages command braking, how they are arbitrated and
+executed, what happens at 15 km/h and at standstill, and how the car responds. The gate itself is in `ECD_path.md`; the
+handoff to the parking brake is in `autohold_and_standstill_handoff.md`.
 
-## Decompilation coverage
-CODE region 0x0–0xa2800 (665,600 B): **88.9 % instructions** (216k insns, 3,176 functions) +
-7.6 % defined data = **96.5 % defined**. The residual 3.5 % undefined is ~5 KB of marginal
-fragments + ~16 KB of literal-pool/table data, i.e. **~99 % of real code recovered**. Coverage
-converged (harvest/disasm passes returned <10 new fns). Scripts: `EspCoverage/EspHarvestFnPtrs/
-EspDisasmUndef/EspReadPtrs/EspFindConst.java`.
+Evidence tags: **[code]** read from the image, **[emu]** reproduced by `emu/exp_epb_executor.py`, **[car]** measured in
+drive logs. Addresses are `.bin` offsets; flash *pointers* and calibration need the base correction in `RE_findings.md`.
 
-## 1. The pipeline (all stages CODE-VERIFIED)
-```
-CAN frame ── can_rx_indication (0x8e3ec, generic: raw bytes -> record state_ram) ──┐
-                                                                                    │  (AUTOSAR COM,
-                                                          index-driven signal extract│   runtime-indexed
-                                                          com_pdu_router (0x9546e ..) │   -> NO static xref)
-                                                                                    ▼
-   4 raw decel sources in RAM. com_decel_double_buffer (0x64ce4) snapshots each `decel_src`
-   (current) from a staging address the producer writes (see four_channels_source_binding.md):
-     type1  decel_src_type1     0x403fac  <- staging 0x403fa4  [internal: 0x2b568/43228/45060/474bc]
-     type2  decel_src_comfort   0x403a40  <- decel_src_comfort_calc  (0x88a88)  [comfort/ECD]
-     type4  decel_src_type4     0x407bb4  <- staging 0x407bac <- anb_decel_request_build (0x4bf3c) [ANB]
-     type5  decel_src_type5     0x403d76  <- staging 0x403d6e  [INACTIVE: no producer writes staging]
-        each gated by status byte 0x405dcd[i]==0x10  AND  enable bit 0x80  AND  value>0
- → decel_req_preprocess (0x7f4ec): 4-tick slew interp  out = raw-((3-(ctr&3))*grad>>2), enable bit0x40
-        writes decel_req_array 0x405a90 (type1@+0, comfort@+4, type4@+0x10, type5@+0x1c)
- → decel_req_assemble   (0x86798): emits up to 4 typed 12-byte records, tagging type = 1/2/4/5
-        each record: field+0 = slewed value, field+8 = RAW value, +6 = type, +0xb = mode flag
- → decel_req_arbitrate  (0x94a70): MAX-wins (see §2). Winning TYPE byte -> ecd_mode (0x405aba)
- → decel_ctrl_top       (0x9b7b4): clamp result to [min, 0x3ffe]
- → ecd_state_machine    (0x633fc): calls ecd_speed_gate first, then dispatches on ecd_mode (§3)
-```
+## 1. Summary
+| CAN message | request | arbiter id | below 15 km/h |
+|---|---|---|---|
+| **TSK_02** 0x10C (engine ECU) | `TSK_Verzoeg_Anf`: cruise/ACC comfort braking | 2 | **no**, dropped between 15.1 and 14.9 km/h [emu], 15.0-15.2 [car] |
+| **EPB_01** 0x104 | `EPB_Verzoeg_Anf` + `EPB_Freig_Verzoeg_Anf`: "lever held" dynamic braking | 3 | **yes**, down to standstill [emu, car] |
+| **ACC_10** 0x117 | `ANB_Zielbrems_Teilbrems_Verz_Anf` + releases | 0x17 / 0x18 (0x14, 0x19) | stopped at 15 km/h with the bits we sent [car]; where it is stopped is not traced |
 
-## 2. Arbitration = MAX deceleration wins, with a raw-value preempt (VERIFIED @0x94a70)
-- **Primary** max over each record's field+0 (slewed) → `decel_arb_output+0x10`; its type → `ecd_mode`.
-- **Secondary** max over each record's field+8 (**raw**, un-slewed) → +0x12; its type → +0x36.
-- **Preempt**: when `(decel_frame_counter 0x400804 & 3)==0` and the secondary winning type changed,
-  flag +0x3b bit0x20 is armed and the **secondary (raw) request overrides the primary** — lets a
-  fresh raw request bypass the slew limiter.
-- **`ecd_mode` = the winning request's type byte**, and the state machine dispatches on that same
-  value, so **type ≡ mode** (type4→mode4, type2→mode2). This identity is the backbone of the trace.
+ACC_01 and ACC_05 are not brake requests to this ECU: ACC_05 is not received, and ACC longitudinal reaches the ESP as TSK_02.
 
-Priority answer: **there is no fixed source priority — the numerically largest deceleration request
-wins**, and its source-type selects the executor. Two requests of equal magnitude keep the incumbent
-(strict `<` compare).
+EPB_01 is therefore the request to use at low speed. It is a closed-loop deceleration request, tracked well while moving. Two
+fixed behaviours at standstill are not under the requester's control: a hard hold application (§5) and a release after
+about 5.7 s (§6).
 
-## 3. Executors and the 15 km/h floor (VERIFIED @0x633fc / 0x844fc / 0x6de38 / 0x9c788)
-`ecd_state_machine` runs `ecd_speed_gate()` first, then:
+## 2. From CAN to a common deceleration target [code]
+All three messages use the same static path. No runtime object table is involved.
 
-| type≡mode | executor | pressure shape | reads 15 km/h flag? | below 15 km/h |
+| step | code | TSK_02 | ACC_10 | EPB_01 |
 |---|---|---|---|---|
-| **2** | `ecd_decel_pressure_calc` (0x6de38) | smooth 6-point ramp, peak-tracking | **YES** (only reader) | **suppressed** |
-| **4** | `ecd_emergency_pressure` (0x9c788) via `ecd_emergency_dispatch` (0xa15d0) | **flat step** — all 6 setpoints = requested value, fixed timing {0x14,10,3,7} | **NO** | **active (bang-bang)** |
-| 1 / 5 | fixed sub-profiles / ramps inside `ecd_state_machine` (500/1000/2000/2500 …) | small fixed setpoints | — | — |
+| frame copy | `0xa7d8` | `0x405f54` | `0x405f68` | `0x405f7c` (byte 0 at +0x13) |
+| unpack bits | `0x6b00`, continued in `0x81b0` | `0x405e6f..74` | `0x405e88..94` | `0x405e76..7f` |
+| scale | `0x525c` / `0x41c4` | `0x408a7a`, enable `0x408a7d` | `0x408a9e`, releases `0x408a9b`/`9c` | `0x408a82`, enable `0x408a84` |
+| condition | `0x2c554` | `0x40551a`, `0x4055e6` bit4 | `0x40551c`, `0x405530` | `0x40550c`, `0x4055e7` bit3 |
+| requester | | `0x44ae4` -> `0x407580` | `0x39932` -> `0x407514`, `0x4b240` -> `0x407536` | `0x5d0f8` -> `0x407fba` |
 
-**The 15 km/h floor (`ecd_speed_gate` 0x844fc):** if both axle speeds `0x4022a2` and `0x402482`
-are `< 0x78` (=120 = 15.0 km/h at 0.125 km/h/bit; `cmp #0x78` @0x845fc/0x84608) it debounces
-(~30 cycles) then **clears** `flag_ecd_speed_avail` (0x403da8 byte[1] bit0x40); above, it sets the
-flag and reloads the debounce. **The gate writes ONLY that flag — never `ecd_mode` or the substate.**
-The comfort executor (mode 2) is the *only* code that reads the flag, so it is the only thing the
-floor disables. **The emergency executor (mode 4) never reads the flag → it brakes below 15 km/h**,
-but as a flat step (rough) rather than the comfort ramp. This is the code-level mechanism for
-"emergency/ANB braking works below 15 km/h with a rougher loop".
+- The bit positions match the DBC: 11 of 11 extracted ACC_10 fields, all TSK_02 and all EPB_01 fields.
+- All three are converted to the same unit, about **588 counts per m/s²**, negative = braking.
+- In ACC_10, `ANB_Teilbremsung_Freigabe` releases the 0x17 requester and `ANB_Zielbremsung_Freigabe` the 0x18 requester;
+  `AWV2_Freigabe`/`AWV2_Ruckprofil` go to 0x14. `AWV_Vorstufe`, `AWV_Halten` and `AWV1_ECD_Anlauf` are **not unpacked** here,
+  so no effect should be expected from them.
 
-## 4. Source producers (VERIFIED) and the ONE COM-indirect link
-- **type1** is internal: staging 0x403fa4 is assembled by 0x2b568/0x43228/0x45060/0x474bc
-  (`status_assembler_474bc`) from status/plausibility flags around 0x403f9e–0x403fac — not a
-  single-frame decode.
-- **type2 / comfort** `decel_src_comfort_calc` (0x88a88): computes 0x403a40 from raw inputs
-  0x403a80/0x403a86 (the same 0x403a86 the speed gate consumes), clamp ±0x7fff/−0x8000. Its raw
-  inputs arrive via `com_decel_double_buffer` (0x64ce4) staging (0x403a6c block). The comfort CAN
-  request field is 0x405462 (COM-index-written, no static writer); the adjacent 0x405460 is the
-  ECU's internal wheel-speed-derived measured deceleration (feedback), not the request.
-- **type4 / ANB-emergency** `anb_decel_request_build` (0x4bf3c): builds 0x407bb4 (via staging
-  0x407bac) with a 0xcd0/0xcd first-order ramp filter and a large ANB plausibility/fault-bit bank;
-  inputs are COM-extracted signals (0x405abe, 0x40553b, 0x405cac, 0x4055b4 …) + calib base 0x40081c.
-- **type5** is inactive on this variant: its staging 0x403d6e has no producer, so `decel_src_type5`
-  is always 0.
+## 3. Arbitration and execution [code, emu]
+1. `0x457c0` compares about 12 requesters; the **lowest (most negative) target wins**. Target `0x403ddc`, winner id `0x403e20`.
+2. `0x57044` (`decel_stage_writer`) is the controller: error = measured acceleration `0x403dd0` - target, output `0x403a76`.
+   In steady state it asks for about 130-233 counts per m/s².
+3. `0x64ce4` double-buffers the output and copies the winner id to the ECD substate `0x403e2a`.
+4. `0x7f4ec` -> `0x86798` -> `0x94a70` -> `0x9b7b4`: a second arbitration between four *typed* sources; the largest value wins and its
+   type becomes `ecd_mode` (`0x405aba`).
 
-**What is NOT closable statically:** which CAN frame feeds each producer's COM-signal inputs.
-`can_rx_indication` only copies raw frame bytes into the record's `state_ram` (ACC_10 → 0x404588);
-signal extraction is done by the index-driven COM layer. Proof it is index-driven: the constant
-`0x404588` occurs **exactly once in the whole image** — inside the config table at 0xaa0d4 — and the
-ACC_10 payload bytes have **zero** static read-xrefs. So "ACC_10.ANB_Zielbrems → type4" cannot be
-asserted from static xref, only inferred from naming (ACC_10 = ANB frame; 0x4bf3c = ANB builder).
-The correspondence is strong but is labelled inference, not a code fact.
+| type = mode | source | content |
+|---|---|---|
+| 2 | `0x403a40` | the CAN requests above; the substate is the winner id |
+| 1 | `0x403fac` | hold level generator (§5) and other internal requests |
+| 4 | `0x407bb4` from `0x4bf3c` | internal high-speed function, see §7 |
+| 5 | `0x403d76` | never written on this variant |
 
-## 5. CAN reception tables (VERIFIED)
-- `0xafae0` (`can_id_array`) — the 0x100–0x116 cluster: ESP_01–05 (TX), TSK_01/02/04/05, ACC_01,
-  **ACC_05 (0x10d)**. No 0x117.
-- `0xa9fc0` (`can_msg_cfg_table`, 223 × 0x14) — includes **ACC_10 (0x117) = rec#13 @0xaa0c4**,
-  routine `can_rx_indication` 0x8e3ec, state `acc10_rx_state` 0x404588. **So the ESP receives BOTH
-  ACC_05 and ACC_10**, on two different tables/channels.
+5. `0x633fc` (`ecd_state_machine`) picks the pressure profile by mode and substate:
 
-## 6. Openpilot implication
-Below-15 km/h braking on this ESP runs through the **type4 / mode4 emergency executor**, which is
-**not** subject to the 15 km/h comfort gate and applies a **flat pressure step** (hence the observed
-roughness). The comfort/ECD executor (mode 2, e.g. TSK cruise) is hard-gated off below 15 km/h.
-Smoothing on the openpilot side should therefore: rate-limit the transmitted decel request, keep
-frame updates fresh (so the slew/preempt term stays small), and close an outer loop on measured
-deceleration (`ESP_05` accel / `ESP_Bremsdruck`) — the ECU's own low-speed loop is bang-bang and
-will not smooth a stepped request for you.
+| mode / substate | profile (6 setpoints) | reads the 15 km/h flag |
+|---|---|---|
+| 2 / 2 (TSK_02) | `0x6de38` ramp | **yes**: zeroes setpoints below 15 km/h |
+| 2 / 3 (EPB_01) | 0, 0, 500, 1000, 2000, 2500 | no |
+| 2 / 0x17 (ACC_10) | `0x6e014`: 1001, 1450, 2400, 4050, ... | no |
+| 1 / 3, 0x11, 0x12 | all six = requested value | no |
+| 4 | `0x9c788`: all six = requested value | no |
 
----
-Symbols: `ecus/esp8/8R0907379BG/symbols.csv` (apply via `core/ghidra/ApplySymbols.java`).
-15 km/h floor proof: `docs/ECD_path.md`.  ACC_10 reception: `docs/acc10_read_path.md`.
+TSK_02 is gated twice: its requester `0x44ae4` also needs a mean wheel speed above 0xF0 = 15.0 km/h.
+6. `0x9f190` turns the setpoints into wheel-pressure demands (`actuation_and_com.md`).
 
+## 4. Response to EPB_01 while moving [car]
+Fit over 66 windows, 216 s, 8 routes, 4-15 km/h, no pedals:
+
+    decel = 0.93 * command + 0.065 - 0.29 * g*sin(pitch)     [m/s², braking negative]
+    command = (wanted + 0.29*g*sin(pitch) - 0.065) / 0.93    (feedforward inverse)
+
+| parameter | value | 5-95 % |
+|---|---|---|
+| gain | 0.93 | 0.91-0.96 |
+| offset | 0.065 m/s² | 0.05-0.09 |
+| grade leakage (0 = fully compensated) | 0.29 | 0.20-0.35 |
+| delay + lag | ~0.13 s | 0.09-0.14, weakly identified |
+
+Residual 0.10 m/s² rms. Ripple and vibration are no higher than in non-EPB driving at the same speed, and the handover at 20 km/h
+averages near zero. ACC_01 carried the same request, so this is the combined engine + brake response.
+
+## 5. The final-stop jolt [emu, car]
+Every EPB_01 stop ends in a spike of about -1.75 m/s², starting at 0.9-1.2 km/h, ~0.4 s before standstill, for any command
+from -0.2 to -1.0. It is the ABS applying its standstill hold:
+
+1. `0x5d0f8` states (`0x407fba`+0xa): 0x8000 idle, 0x4000/0x2000 dynamic, 0x1000 hold, 0x0800 released. When the speed
+   count `0x40407c` drops below 0x14 it enters 0x1000, leaves the arbiter and raises a hold request (`0x4077a6`).
+   20 counts is 1.1-1.25 km/h, depending on whether the unit is 1/64 m/s or 1/16 km/h.
+2. `0x45060` -> `0x5497c` -> level generator `0x43228`, output `0x403fa4` (type 1).
+3. The requested level is **1501** = cal[+0x11e] (4704) * 0x51a >> 12, with ramp **1000** (700 once the standstill flag is
+   set). The moving controller uses ~112 counts for -0.55 m/s², so 1501 is about 7 m/s² worth. It does not depend on the command.
+   Exception: if the measured level is already above 938, it requests 374 first, then 1501.
+
+Model check: ramping from 1.125 km/h until the car stops gives peak = sqrt(b² + 2*r*v0), with b the prior decel and
+r = 1000/212 m/s³. Over 45 stops: predicted mean 1.80, observed 1.78 m/s². The per-second unit of the ramp is an assumption, the
+per-stop correlation is only 0.12, and the predicted duration is too short (0.28 vs 0.44 s).
+
+**It is not openpilot's stopping state.** Raising `should_stop` from 0.3 to 0.6 m/s moved the flag 0.7 s earlier (2.08 km/h); the jolt
+stayed at 0.95 km/h with the same peak (-1.78, n=1; baseline n=5: -1.66..-1.91).
+
+**It cannot be configured away.** Threshold, level factor and ramp are immediates in code. cal[+0x11e] scales only the level and is
+shared with other functions; the dataset is chosen at compile time (`0x87410`); no coding or adaptation input was found on this
+path (not an exhaustive search). Code and calibration are RSA-signed (`signature_analysis.md`). In a patched image the ramp
+is the value to change: a quarter of it would give a peak of about 1.0 by the model.
+
+## 6. The ~5.7 s hold limit [emu, car]
+In state 0x1000 a counter (`0x407fbc`) runs while the standstill bit `0x406723` bit6 is set; `cmp #0xfa` at `0x5d310` ends the hold.
+
+- On car: 5.76 and 5.72 s after `ESP_01` speed = 0, although braking had been requested for 4.4 and 12.6 s before that. The request
+  was constant with a running counter, so the limit is internal to the ABS. `ESP_Anforderung_EPB` = 1 pulses for one frame ~0.19 s before
+  release, then `ESP_Verz_EPB_aktiv` and `ESP_Status_Bremsdruck` drop.
+- 250 counts at an assumed 20 ms is 5.0 s; the remaining ~0.7 s is not explained.
+- Varying the requested value does not extend it [car].
+- Dropping `EPB_Freig_Verzoeg_Anf` resets the counter: 2 ticks are enough [emu]; ~0.3 s worked on car and gave holds of 19-20 s, with
+  a ~0.7 m/s² step in the longitudinal sensor for ~0.25 s at each renewal.
+
+For an indefinite hold, hand over to the parking brake (`autohold_and_standstill_handoff.md`).
+
+## 7. Not known
+- **Mode 4 / "ANB" (`0x4bf3c`).** It arms when `0x4066e0` >= 0x461. That variable is the mean wheel speed in 1/16 km/h (`0x90520` averages
+  the four wheels 1:1; its floor is 2.75 and its limit 360 km/h), so the arm condition is **70 km/h**. It is not a deceleration of
+  1.12 m/s² and not a low-speed brake path. No link from ACC_10 to it was found; the `anb_*` names are historical.
+- Why ACC_10 braking ended at 15 km/h on car. Its requesters did not engage in emulation because not all inputs are seeded.
+- The meaning and units of the setpoints and timing bytes, and the valve and pump response.
+- How ESP_05 is assembled for transmission. The code once labelled as its packer is the receive decoder of §2.
+
+## Reproduce
+`emu/.venv/bin/python emu/exp_epb_executor.py` for §2-§6; `emu/exp_arbitration.py` and `emu/exp_speedgate.py` for §3.
+Struct layouts: `control_structs.md`. Drive data: routes 181, 18c, 34c, 34e, 354-356, 364 (fit), 3df, 3e0, 3e3 (threshold test).

@@ -35,12 +35,12 @@ Winning **type byte** is written separately to `ecd_mode` (0x405aba).
 | +0x0 | u16 | `slot_count` | =6 |
 | +0x8 | ptr | `setpoint_ptr` | → the 6 pressure setpoints (0x403d94) |
 | +0x10 | ptr | `setpoint_ptr2` | secondary/mirror |
-| +0xf..+0x13 | u8 | `phase_timing[]` | e.g. emergency {0x14,10,3,7}; comfort {0x32,7,7} |
+| +0xf..+0x13 | u8 | `phase_timing[]` | e.g. emergency {0x14,10,3,7}; EPB_01 {0x32,7,7} |
 | +0x1a.. | s16 | `phase_pressure[]` | per-phase pressure profile |
 
 ## `ecd_pressure_setpoints` @0x403d94 — the 6 setpoints
-6×s16. `ecd_emergency_pressure` sets all six = the ANB request value (FLAT). `ecd_decel_pressure_calc`
-fills a ramp (e.g. 500/1000/2000/2500). Consumed via `ecd_ctrl_struct+8`.
+6×s16. `ecd_emergency_pressure` sets all six = the mode 4 request value (flat). `ecd_decel_pressure_calc`
+fills a ramp (default 300/300/500/2100/3200/8000). Consumed via `ecd_ctrl_struct+8`.
 
 ## ECD status struct (param_1 of `ecd_prefill_gate` 0x6f5b8 and the executors)
 | off | field | notes |
@@ -56,7 +56,16 @@ fills a ramp (e.g. 500/1000/2000/2500). Consumed via `ecd_ctrl_struct+8`.
 | +0x14c | `mode` | 0/1/2 |
 | +0xd0 | `prefill_cmd` | 0x14 pre-charge / 0 (set by ecd_prefill_gate) |
 
-## `anb_request_struct` @0x407bc4 (psVar14 in `anb_decel_request_build` 0x4bf3c)
+## EPB_01 state struct @0x407fba (`epb_brake_state_machine` 0x5d0f8)
+| off | field | notes |
+|---|---|---|
+| +0x0 | `target` | ~588 counts per m/s² |
+| +0x2 | `hold_counter` | limit 0xfa |
+| +0xa | `state` | 0x8000 idle, 0x4000/0x2000 dynamic, 0x1000 hold, 0x0800 released |
+| +0xd | `allowed` | permitted transitions |
+| +0xe | `flags` | bit15 = enable |
+
+## `anb_request_struct` (mode 4, see `decel_paths.md` §7) @0x407bc4 (psVar14 in `anb_decel_request_build` 0x4bf3c)
 | off | field | notes |
 |---|---|---|
 | +0x0 | `active_ticks` | increments while active (`*psVar14 += 1`) |
@@ -68,4 +77,4 @@ fills a ramp (e.g. 500/1000/2000/2500). Consumed via `ecd_ctrl_struct+8`.
 Value at **0x407c0a** = requested decel/pressure broadcast to all 6 setpoints by the executor.
 
 ---
-See `decel_paths.md` (pipeline), `can_brake_inventory.md` (CAN sources), `symbols.csv` (labels).
+See `decel_paths.md` (pipeline), `symbols.csv` (labels).

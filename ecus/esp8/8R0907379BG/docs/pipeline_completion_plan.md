@@ -72,18 +72,14 @@ buffers; `EPB_Verzoeg_Anf`'s buffer becomes a named address with real readers.
   variant** (Bosch format: `com_signal_commit` `{value,src,bit,dest,len}` @0x4fee8; group table 0xb6a44;
   PDU descriptor 0xb6ffc) as step 6b to annotate `/* COM signal: bit N len M */` on each target.
 
-## Phase 5 — iterate on a complete corpus → re-open EPB
-Re-run `reproduce.sh` (now full). Then the EPB question is a **static trace on resolved code**:
-`EPB_01 (0x104) → mailbox → handle 0x25b → object_table[0x25b] → descriptors → EPB_Verzoeg_Anf buffer →
-readers`. Whichever function reads that buffer as a decel/pressure demand is the EPB channel (H1); if
-nothing does, H2 is proven. Either way it's now answerable from the decompilation, no bench.
+## Phase 5 — EPB: done by another route
+EPB_01 did not need the object table; its path is static (`decel_paths.md`).
 
 ## Success criteria / validation
 - Coverage: code-region in-function ≥ ~98%; `bogus=0` from `DecompileAll` on the recovered entries.
 - RAM image: `ApplyRamDataImage` reports the object-table cluster initialized; a spot-check decompile of
   a table consumer (`FUN_0009e3f4`) now shows `0x40a1a8[...]` resolved, not `*PTR_DAT`.
 - Dispatch: `AuditIndirectBranches` UNRESOLVED count drops materially vs the baseline.
-- End test: `EPB_Verzoeg_Anf`'s buffer is a named address with ≥1 reader in the corpus.
 
 ## Risks / unknowns
 - **InitEmu on ARM** is unproven (used on SH-2A); Phase 2 step 2 has the Unicorn fallback, so this is

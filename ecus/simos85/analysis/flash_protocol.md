@@ -1,130 +1,96 @@
-# Simos 8.5 — the UDS flash protocol, reverse-engineered end to end
+# UDS flash protocol (8R0907551F)
 
-This is the write-up behind `ecus/simos85/flash/` (our own flasher). It states the
-on-wire UDS flash protocol for the Continental Simos 8.5 (Audi Q5 3.0T, 8R0907551F),
-derived only from this repo's RE — the firmware image, the ECU's own ODX flash
-container, and the sibling AL551/ZF flow. It does **not** derive anything from
-bri3d/VW_Flash; `simos8.py` is used solely as the final acceptance test (§Validation).
+How the ECU is reprogrammed over CAN, read from the CBOOT code and checked against the ODX container
+(`frf_extract/`). Request ID 0x7E0, response 0x7E8. The programming session is served by **CBOOT**, which
+is present in the image at `0x80020000`. Integrity fields: `RE_findings_checksum.md`.
 
-Companions: `uds_dispatch.md` (SID table, write descriptor), `write_and_rx_flow.md`
-(flash-driver call graph), `RE_findings_checksum.md` (CRC primitives),
-`mode09_calid_cvn.md` (CVN), `obd_read_feasibility.md` (why there is no read path).
+> **`flash/flash_simos85.py` does not match this protocol; do not use it on a car.** It sends
+> dataFormatIdentifier 0xAA with an LZSS-compressed payload. CBOOT rejects that with NRC 0x31, and the
+> request comes after the erase, so the block would already be empty.
 
----
+## Service table
 
-## 1. The RX / dispatch surface (recap, from `write_and_rx_flow.md`)
+CBOOT has its own table at `0x80030a50`, 12 bytes per record `{handler, sub-table, SID, attributes}`:
 
-CAN diag frames → ISO-TP transport → `uds_service_dispatch 0x80024f66` → `uds_access_gate
-0x8002c3c4` (attr byte vs `session & 0xc`) → the service handler from the 12-byte SID
-table at `0x80085e58`. There is **no CCP/XCP slave** and **no `$23`/`$35`/`$3d`** — the
-only write surface is the programming-session reflash (`$34`/`$36`/`$37` + `$31`),
-scoped by the descriptor at `0x800826c0` to **calibration + EEPROM**. This is a
-calibration flasher; it cannot write ASW code or the boot sector.
+| SID | handler | SID | handler |
+|---|---|---|---|
+| 0x10 | `80029a7e` | 0x31 | `8002b90a` |
+| 0x11 | `80029daa` | 0x34 | `8002bf40` |
+| 0x22 | `80029ec0` | 0x36 | `8002c080` |
+| 0x27 | `8002ad92` | 0x37 | `8002c18e` |
+| 0x28 | `8002b760` | 0x3E | `8002c1dc` |
+| 0x2E | `8002b826` | 0x85 | `8002c208` |
 
-## 2. Flash blocks (from the ECU's ODX container)
+`80024f66` looks up the SID and `8002c3c4` checks session and security. There is no 0x23, 0x35 or 0x3D.
 
-`frf_extract/FL_8R0907551F__0007.odx`, all `ENCRYPT-COMPRESS-METHOD` empty →
-**uncompressed, unencrypted**; `SOURCE-START-ADDRESS` is the 1-byte UDS block id:
+## Blocks
 
-| block id | component | size (= UNCOMPRESSED-SIZE) |
+| id | block | address | length |
+|---|---|---|---|
+| 1 | CBOOT | staged at `0xa0040000` | `0x13e00` |
+| 2 | ASW | `0x80080000` | `0x17fe00` |
+| 3 | CAL | `0xa0040000` | `0x3fe00` |
+
+Address from `8002c4fa`, length from `8002c518`. Block 1 is written into the CAL area first, so programming
+CBOOT overwrites the calibration.
+
+## Security access
+
+Level 0x11/0x12. The key routine `8002b268` interprets the SA2 script at `0x800309e8`, identical to the one
+in the ODX: `6805824A1068…0181494C`. A second script at `0x80030a10` is used when `c03fe608 == 0x5a27`.
+`flash/sa2.py` implements the same instruction set. Routines 0xFF00, 0x0202 and 0xFF01 return NRC 0x33
+without access.
+
+## Sequence and checks
+
+| step | request | what CBOOT checks |
 |---|---|---|
-| `0x01` | CBOOT | 81 408 |
-| `0x02` | ASW   | 1 572 352 |
-| `0x03` | **CAL** | **261 632** |
+| preconditions | `31 01 0203` | extended session |
+| session | `10 02` | — |
+| security | `27 11` / `27 12` | SA2 key |
+| erase | `31 01 FF00 01 <id>` | id 1–3; per-block counter in `c03fc118/128/138` must be below its limit |
+| download | `34 01 41 <id> <len32>` | length must equal the block length exactly, otherwise NRC 0x31 |
+| data | `36 <seq> …` | sequence number; at most 0xFFD bytes per request |
+| exit | `37` | all bytes received |
+| check | `31 01 0202 01 <id> 00 04 00000000` | the four value bytes must be zero, otherwise the result is "failed" |
+| dependencies | `31 01 FF01` | ASW and CAL valid |
+| reset | `11 01` | — |
 
-`<SECURITY-METHOD>ALFID</SECURITY-METHOD><FW-SIGNATURE>014101</FW-SIGNATURE>` →
-`dataFormatIdentifier = 0x00`, `addressAndLengthFormatIdentifier = 0x41`
-(4-byte size + 1-byte block id). The extracted `CAL_block3.bin` matches the block
-carved from the stock image byte-for-byte (`prep_cal.py`).
+The erase counter is stored: every erase of a block increases it, and at the limit CBOOT refuses further
+erases of that block. The limit values have not been read from an ECU.
 
-## 3. SecurityAccess "SA2" (from the ODX; interpreter is ours)
+## Payload encoding
 
-`<SECURITY-METHOD>SA2</SECURITY-METHOD><FW-SIGNATURE>` =
-`6805824A10680493300419624A05871510197082499324041966824A058702031970824A0181494C`
+**Rolling XOR, no compression.** `8002c05e` XORs each byte with the low byte of its target address, so for
+these blocks byte `i` is XORed with `i & 0xFF`. CBOOT counts received bytes against the full block length
+and contains no decompression step in this path. The low nibble of the dataFormatIdentifier must be 1.
 
-`flash/sa2.py` disassembles this to a clean instruction stream (opcode operand widths
-recovered by demanding a clean parse to the `0x4C` terminator across all three SA2
-scripts this repo holds — EPS, AL551, Simos85). The two XOR constants decode to
-`0x15101970` and `0x02031970` — readable as dates, the signature of a correctly-parsed
-VW SA2 program. The **structure** is high-confidence; the exact bit-op per opcode is our
-hypothesis (the ECU-side check lives in CBOOT, blank over OBD) and is the headline item
-the VW_Flash comparison confirms.
+The ODX agrees: `ENCRYPT-COMPRESS-METHOD` is `01`, and its raw data XORed with the byte index equals the
+plain CBOOT, ASW and CAL blocks over their full length.
 
-## 4. Checksums
+If `8002cd0e` returns 1 and `c03fe608 != 0xa5cf`, CBOOT expects nibble 0 and plain data instead. When that
+state applies has not been traced.
 
-- **Loader per-block CRC-16** (the flash-acceptance gate): poly `0xA001`, **init
-  `0xABCD`**, computed by the resident loader over the streamed bytes in `0x1e00`
-  windows (`uds_validate_xfer_block 0x801d1ebe`; each window: `word[0]==~word[0x1dfc]`,
-  `crc16(payload,len,0xABCD)==word[0x1dfa]`). This is an internal staging check — the
-  extracted block images are raw (do not carry the trailer), so **the wire payload is
-  raw block bytes**; whether the tool must additionally frame the stream is the one wire
-  question deferred to the comparison (§Validation).
-- **Block CRC-32** (checkMemory `0x0202` argument, if the session runs it): standard zlib
-  CRC-32 over the whole block. Stock CAL = `0x0FC49362`.
-- **Mode-09 CVN CRC-32** (runtime smog value, NOT a flash gate): descriptor at `0x40300`
-  `{type,u32 ref,u32 seg_count, {start,end}…}`; stock ref `0xA92A60BC` (stored
-  little-endian). The documented ranges do not reproduce it under plain zlib CRC-32, so
-  `prep_cal.py` self-tests and refuses to rewrite an unverified value.
+## Consequences
 
-## 5. The sequence (`flash/flash_simos85.py`)
+- A whole block is always erased and rewritten. There is no partial calibration write.
+- ASW and CBOOT are programmable over OBD, not only CAL. Their acceptance depends on the checks in
+  `RE_findings_checksum.md`.
+- An interrupted download leaves the ECU in CBOOT, which still answers UDS.
 
-```
-10 03                       extended session
-85 02                       ControlDTCSetting off
-28 03 01                    CommunicationControl disableRxAndTx / normal
-10 02                       PROGRAMMING session
-27 11 -> 27 12 <key>        SecurityAccess SA2  (sa2.py)
-31 01 0203                  checkProgrammingPreconditions
-31 01 FF00 03               eraseMemory(block 0x03)
-34 00 41 03 <size:4>        RequestDownload (DFI 0x00, ALFID 0x41)  -> maxNumberOfBlockLength
-36 <seq> <data...>          TransferData (chunked to maxblk-2)
-37                          RequestTransferExit
-31 01 0202 <blockCRC32:4>   checkMemory
-31 01 FF01                  checkProgrammingDependencies
-11 01                       ECUReset
-```
+## Flash code inside the application
 
-## 6. Validation — resolved against the VW_Flash acceptance test
+The ASW contains a second flash driver, started by `801d371c` with the descriptor at `0x800826c0`. Its
+segments are CAL (`0xa0040000`, 256 KB) and the data flash (`0xafe00000`, `0xafe10000`). The transfer
+command must carry the constant `0x35CA6553`, and data passes through the buffer at `0xc03fd3d0`. What
+starts it is not known; it is not the path a tester uses for programming.
 
-A subagent ran `bri3d/VW_Flash` as the final acceptance test. Results, and the fixes
-folded into `flash/` (each independently re-verified against our own firmware where
-possible):
+| address | function |
+|---|---|
+| `801f13b8` | driver init |
+| `801f1598` / `801f3b5e` | write dispatch (range check within the segment) / transfer to the buffer |
+| `801f39b4` / `801f249e` | program page |
+| `801f14e0` / `801f3fb8` / `801f2224` | erase dispatch / all sectors of a segment / one sector |
+| `801f1704` / `801f1cf0` | blank check / verify |
 
-| # | item | outcome |
-|---|---|---|
-| 1 | SecurityAccess level 0x11/0x12 | **MATCH** |
-| 2 | ALFID 0x41, 1-byte block-id addressing | **MATCH** |
-| 3 | eraseMemory 0xFF00 argument | **Confirmed** `01 03` |
-| 4 | precond/checkMem/depend RIDs 0x0203/0x0202/0xFF01 | **MATCH**; checkMemory arg **Confirmed** zero-header `01 03 00 04 00000000` (Simos ignores the UDS value) |
-| 5 | TransferData framing | **MATCH** (raw stream on the wire, no 0x1e00 CRC-16 framing — the 0x1e00 CRC-16 is a loader-internal staging check, as §4 held). Chunk cap set to 0xFFD |
-| 6 | diag ids 0x7E0/0x7E8 | **MATCH** (OBD Mode-04 on the functional id) |
-| 7 | dataFormatIdentifier / compression | **Confirmed** DFI **0xAA** with LZSS+rolling-XOR (`flash/simos_codec.py`), RequestDownload size = uncompressed length; the decompress step is in CBOOT (blank over OBD). |
-
-**SA2 (the headline):** our first interpreter used a wrong register-file model. Replaced
-with the correct single-register loop+branch VM (`flash/sa2.py`); **re-verified against
-our own firmware** — it reproduces the acceptance-test key vectors exactly
-(seed 0 → 0x4DCC7D0C, 0xDEADBEEF → 0x55612515, 0xFFFFFFFF → 0x30CFB280).
-
-**Internal cal CRC-32 (the CVN mystery, now solved):** it is **not** reflected zlib —
-it is poly 0x04C11DB7, init 0, non-reflected, no final XOR. **Verified**: over the
-descriptor segments this reproduces the stock reference 0xA92A60BC byte-for-byte.
-`flash/prep_cal.py` now patches it correctly (a byte-identical image results when cal is
-unedited).
-
-**Flow additions folded in** (from the proven tool): OBD Mode-04 clear-DTC precondition
-(before) and post-reset; `checkProgrammingPreconditions` run in the *extended* session
-before entering programming; a programming-fingerprint write to DID 0xF15A before erase;
-and a TesterPresent (3E 00) cadence between steps. The spurious `85 02` / `28 03 01` from
-the first draft were removed.
-
-### Open items (do not affect the protocol layer; confirm before on-car use)
-- **LZSS byte-exactness.** Our `simos_codec.py` LZSS round-trips (encoder↔decoder proven
-  self-consistent) but its window/encoding must byte-match the ECU's CBOOT decompressor.
-  Closing this needs the CBOOT dump or a bench read-back. The rolling XOR is symmetric and
-  low-risk.
-- **ECM3 monitor.** A 64-bit sum near cal offset 0x400 that Simos also checks; its exact
-  region isn't pinned from our firmware yet — `prep_cal.py` reports it for manual review
-  rather than patching an unverified value.
-- **CAL length.** VW_Flash's generic `block_lengths_s8[3]` is 0x3C000; **our ODX for this
-  exact part (8R0907551F) says 261632 (0x3FE00) and the carved block matches byte-for-byte**,
-  so we keep 261632. Re-confirm per part number if flashing a different Simos8 image.
+The CBOOT geometry table at `0x80030254` lists CBOOT, CAL, the three ASW banks and the data flash.

@@ -153,49 +153,49 @@ ASAP2_VERSION 1 71
     /begin CHARACTERISTIC lpfp_max_duty "Maximum Fuel Pump Duty Cycle (lpfp_max_duty)"
       VALUE 0x80043256 RL_V_UBYTE 0 CM_L0 0 99.6094
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_MON_L2_EGAS_monitor_twin "15; verified (firmware+disasm 2026-08-20). EGAS-L2 shadow-RAM twin (loaded by egas_l2_monitor_cal_init@800a0c9c with ^0xff ASIL verify). CORRECTION: this is NOT a live speed compare -- in 8009c0b4 (egas_l2_cruise_torque_monitor) it is used as a DEBOUNCE COUNTER preset (disasm 8009ce4a: d9=d9-(d9!=0) countdown); that function reads NO ego speed. Per FR ch.14.16.2 p2202 the quantity C_VS_MIN_CRU_MON drives SET of the SR latch LV_CRU_MON_ACT_MON = 'active monitoring of cruise control' i.e. the monitor ARMING speed (~15, RST by STATE_CAN_CRUS_OFF), NOT a fault/cutoff. See low_speed_floors.md sec.1/4."
-      VALUE 0x800456c0 RL_V_UBYTE 0 CM_L1 0 255
+    /begin CHARACTERISTIC EGAS_L2_cruise_count_0x456c0 "15 cycles. Counter preset in the EGAS level-2 cruise torque monitor 8009c0b4. Not a speed."
+      VALUE 0x800456c0 RL_V_UBYTE 0 CM_IDENTITY 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_MON_L2_alt_EGAS_monitor_twin "15; verified (firmware+disasm 2026-08-20). EGAS-L2 shadow-RAM twin, co-equal alternate to 0x456c0 (same L2 initializer 800a0c9c). CORRECTION (supersedes 'separating literal compare in the non-decompiled monitor layer' -- that layer WAS decompiled+disassembled): there is NO speed compare against this cal anywhere. Every reader (8009c0b4, 8009cf94, 800a0c9c, 8014f794, 801930ac) uses it as a debounce-counter/ASIL-shadow value; none loads ego speed. See low_speed_floors.md sec.1/4."
-      VALUE 0x800456bd RL_V_UBYTE 0 CM_L1 0 255
+    /begin CHARACTERISTIC EGAS_L2_cruise_count_0x456bd "15 cycles. Counter preset in the EGAS level-2 cruise torque monitor 8009c0b4. Not a speed."
+      VALUE 0x800456bd RL_V_UBYTE 0 CM_IDENTITY 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_OFF "13 km/h; medium confidence. Likely MON-2 hysteresis/clear threshold (15-2); read indexed by monitor code, not by 0x800a0c9c; FR p2351."
-      VALUE 0x800456be RL_V_UBYTE 0 CM_L1 0 255
+    /begin CHARACTERISTIC EGAS_L2_cruise_count_0x456be "13. EGAS level-2 cruise monitor block 0x456bd-0x456c5. Not a speed."
+      VALUE 0x800456be RL_V_UBYTE 0 CM_IDENTITY 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_OFF_alt "13 km/h; medium. Second 13-valued hysteresis partner in the L2 monitor cal block 0x456bd..0x456c5."
-      VALUE 0x800456c3 RL_V_UBYTE 0 CM_L1 0 255
+    /begin CHARACTERISTIC EGAS_L2_cruise_count_0x456c3 "13 cycles. EGAS level-2 cruise monitor block 0x456bd-0x456c5. Not a speed."
+      VALUE 0x800456c3 RL_V_UBYTE 0 CM_IDENTITY 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_functional "3.0 km/h (raw 384, u16 LE); verified. C_VS_MIN_CRU functional low-speed gate: read at cruise_torque_pi_controller 0x801e9b86:301 as DAT_d000d644 < *(u16)(0xa007a204+0x66) (flash 0x8007a26a; 0xa0 alias). Below this ego speed the cruise torque PI controller takes its near-standstill branch (sets DAT_d000e2c5, feeds integrator reset gate). SCALE = 1/128 km/h (0.0078125) -- forced by the direct compare to DAT_d000d644 (=1/128 km/h); 384/128 = 3.0. Supersedes the earlier 0.01->3.84 reading. Distinct from the 15 km/h L2-monitor floor C_VS_MIN_CRU_MON @0x794ef/0x794f2; co-equal with the 3.0 km/h creep gate @0x80079536. = FR C_VS_MIN_CRU (p.12415, 'minimal vehicle speed for cruise activation'); FR lists res 0.01 (->3.84) but the in-code raw compare to the 1/128 signal makes 1/128 (->3.0) operative. See cruise_control_flow.md."
+    /begin CHARACTERISTIC StartStop_speed_thd_0x7a26a "3.0 km/h (raw 384, 1/128 km/h). Speed threshold in the engine start/stop torque controller 801e9b86. Not ACC."
       VALUE 0x8007a26a RL_V_UWORD 0 CM_L3 0 511.992
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_feature_enable_bitfield_0x7a247 "0x01 stock; verified. ACC sub-feature enable bits read by 0x801e9b86 as *(byte)(0xa007a204+0x43) = flash file 0x7a247. bit4 = desired-accel (ACC_Sollbeschleunigung) shaping path; bits1/3 = active-decel paths; bits5/6/7 = alt setpoint/threshold selects. All off at 0x01 => torque-shaping disabled. Bitfield/hex."
+    /begin CHARACTERISTIC StartStop_feature_bits_0x7a247 "0x01. Feature bits read by the engine start/stop torque controller 801e9b86. Not ACC."
       VALUE 0x8007a247 RL_V_UBYTE 0 CM_IDENTITY 0 255
     /end CHARACTERISTIC
     /begin CHARACTERISTIC c_vs_max_aeb_act "c_vs_max_aeb_act"
       VALUE 0x80043c38 RL_V_UBYTE 0 CM_L1 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_MON_operative_0x794ef "15; verified (firmware u8=15). The live VS_MON<=15 compare: cal(0x800793a0+0x14f)=flash 0x800794ef, da54<=cal*0x80 at 80102f60:1583 -> debounce d000d79a. CORRECTION (2026-08-20): this is REPORTING-ONLY, NOT a fault/control floor -- d79a feeds d000d88b bit5 (never tested) and (via d8ab) the 0x5C0 telltale a35f; it does not reach the status-3 latch d8e0 nor gate braking. = FR C_VS_MIN_CRU_MON (p.2196), which per the p2202 logic is the monitor-ARMING speed for LV_CRU_MON_ACT_MON, not a cutoff. The actual sub-15 ACC loss is the ESP ECD withdrawal (external). See low_speed_floors.md sec.1/4."
+    /begin CHARACTERISTIC StartStop_speed_thd_0x794ef "15 km/h. Speed threshold in the engine start/stop coordinator 80102f60. Not ACC."
       VALUE 0x800794ef RL_V_UBYTE 0 CM_L1 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC C_VS_MIN_CRU_MON_operative_0x794f2 "15 km/h; verified (firmware u8=15). OPERATIVE cruise-speed floor twin: cal(0x800793a0+0x152)=flash 0x800794f2, compared da54 <= cal*0x80 (DCC-masked) at 80102f60:1645 -> d000d8ab -> d7a7. Move together with 0x794ef to shift the 15 km/h floor."
+    /begin CHARACTERISTIC StartStop_speed_thd_0x794f2 "15 km/h. Speed threshold in the engine start/stop coordinator 80102f60. Not ACC."
       VALUE 0x800794f2 RL_V_UBYTE 0 CM_L1 0 255
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_creep_enable_speed_gate_C_VS_MIN_CRU_path "3.0 km/h; verified (firmware u16=384). cal(0x800793a0+0x196)=flash 0x80079536, compared 384 <= da54 at 80102f60:725 -> d88c bit4 = 'moving >= 3 km/h' discriminator (switches ACC status branches standstill<->driving; one AND-term of the dead fatal-deactivation path). Scale 1/128 km/h (X/128). = FR C_VS_MIN_AC_CTL_CRU (p.12502, 'Lower limit of vehicle speed for acceleration control'; candidate). Old 0x180=384 immediate = 3 km/h under confirmed 1/128 scale (NOT 15). See cruise_control_flow.md."
+    /begin CHARACTERISTIC StartStop_speed_thd_0x79536 "3.0 km/h (raw 384, 1/128 km/h). Speed threshold in the engine start/stop coordinator 80102f60. Not ACC."
       VALUE 0x80079536 RL_V_UWORD 0 CM_L3 0 511.992
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC AC_DCRU_PLAUS_L2_min_3_0 "-3.0 m/s2; verified (firmware s16=-3000). L2 plausibility decel-band minimum at flash 0x80043514, scale 0.001 m/s2. Used by L2 plausibility monitor 800c553c; DTC-isolated (NOT the status/functional decel path). If lowering the functional -3.0 clamp, move this L2 twin too or the L2 monitor faults."
-      VALUE 0x80043514 RL_V_SWORD 0 CM_L4 -32.768 32.767
+    /begin CHARACTERISTIC Engine_speed_gradient_min_0x43514 "Raw -3000. Lower limit in the engine-speed-gradient plausibility check 800c553c. Not an ACC deceleration limit; physical unit unknown."
+      VALUE 0x80043514 RL_V_SWORD 0 CM_IDENTITY -32768 32767
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC AC_DCRU_PLAUS_L2_max_2_0 "+2.0 m/s2; verified (firmware s16=2000). L2 plausibility decel-band maximum at flash 0x80043512, scale 0.001 m/s2."
-      VALUE 0x80043512 RL_V_SWORD 0 CM_L4 -32.768 32.767
+    /begin CHARACTERISTIC Engine_speed_gradient_max_0x43512 "Raw 2000. Upper limit in the engine-speed-gradient plausibility check 800c553c. Not an ACC limit; physical unit unknown."
+      VALUE 0x80043512 RL_V_SWORD 0 CM_IDENTITY -32768 32767
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC AC_DCRU_PLAUS_L2_rate "32; verified (firmware s16=32). L2 plausibility rate term at flash 0x80043510 (raw, scale unconfirmed)."
+    /begin CHARACTERISTIC Engine_speed_gradient_param_0x43510 "Raw 32. Parameter of the engine-speed-gradient plausibility check 800c553c."
       VALUE 0x80043510 RL_V_UWORD 0 CM_IDENTITY 0 65535
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_engine_torque_decel_limit_0_82 "-0.82 m/s2; verified (firmware s16=-164, signed). Engine-torque ACC decel FLOOR at flash 0x80079982 (BESCH_SOLLWERTBEGRENZUNG struct 0x80079940 +0x42), scale 0.005 m/s2. Engine caps its OWN ACC engine-braking authority here; harder decel is delegated to ESP brakes. Read by 801e6df0. More negative = harder engine-side decel. SECONDARY lever -- the primary -3.0 ESP-brake cap is the 0x5b71c curve."
+    /begin CHARACTERISTIC Residual_accel_min_0x79982 "-0.82 m/s2 (raw -164, 0.005). Clamp of the residual acceleration in the vehicle mass / road-load estimator 801e6df0. Does not limit ACC."
       VALUE 0x80079982 RL_V_SWORD 0 CM_L5 -163.84 163.835
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_engine_torque_accel_limit_1_64 "+1.64 m/s2; verified (firmware s16=+328, signed). Engine-torque ACC accel CEILING at flash 0x80079980 (BESCH_SOLLWERTBEGRENZUNG struct 0x80079940 +0x40), scale 0.005 m/s2. Accel-side companion that bounds the engine-torque ACC setpoint to [-0.82,+1.64] together with the 0x80079982 floor. NOT a decel lever -- added for pair completeness."
+    /begin CHARACTERISTIC Residual_accel_max_0x79980 "+1.64 m/s2 (raw 328, 0.005). Clamp of the residual acceleration in the vehicle mass / road-load estimator 801e6df0. Does not limit ACC."
       VALUE 0x80079980 RL_V_SWORD 0 CM_L5 -163.84 163.835
     /end CHARACTERISTIC
     /begin CHARACTERISTIC Cruise_torque_RISING_rate_limit_clutch_close_re_engage_smoothness "ACC/cruise engine-torque rising slope limiter (80141904); lower=smoother brake->drive torque pickup. NOT indexed by ACC_Dynamik (fixed). Cand C_TQ_GRD_NORM_CLU_CLOSE. RESULTS U62."
@@ -366,13 +366,13 @@ ASAP2_VERSION 1 71
         AXIS_PTS_REF AP_80073e69
       /end AXIS_DESCR
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_decel_limit_curve_3_0_clamp_C_AC_SP_LIM_NEG_path "THE -3.0 m/s2 brake-decel clamp (openpilot decel lever). Values @file 0x5b71c (6x u16), axis @file 0x5a4c6 (6x u16). Read at 8013c5d4:220 (acc_brake_request_formation); input = filtered vehicle-speed class (Ramd0007ce8). All 6 cells = 0x7237 = -3.000 m/s2 (FLAT). z-encoding OFFSET-BINARY u16 LE: phys=(X-32768)*0.00085; 0x6db1=-3.984 (packer floor), 0x8000=0. Lowering cells (0x7237->0x6db1) RELAXES the cap (allows harder braking) since 8013c5d4:418 does max(request,cell). x-axis scale 0.01 km/h (=10/20/50/80/120/180 km/h) INFERRED from filtered d5618 vehicle-speed class -- see acc_flow.md. Recompute cal checksum after edit."
+    /begin CHARACTERISTIC ACC_decel_limit_curve_3_0_clamp_C_AC_SP_LIM_NEG_path "ACC_01 lower acceleration limit when a757 = 0 (GRA coded). 6 points, all 0x7237 = -3.000 m/s2, offset-binary (X-32768)*0.00085. The command is also compared with this limit; a violation latches status 3 (diagnosis 286, 8014614c)."
       CURVE 0x8005b71c RL_V_UWORD 0 CM_L25 -27.8528 27.8519
       /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_L2 6 0 65535
         AXIS_PTS_REF AP_8005a4c6
       /end AXIS_DESCR
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ACC_decel_limit_curve_ALT_mode_3_0_d000a757_path "Alt-mode variant of the -3.0 decel clamp, selected when d000a757!=0. Values @file 0x5b728 (6x u16, =5x -3.0 then 0), axis @file 0x5a4f6 (6x u16 = 0..65535 normalized). First value cell overlaps the primary curve -> contiguous 11x 0x7237 cluster at file 0x5b71c-0x5b730. z-encoding same OFFSET-BINARY: phys=(X-32768)*0.00085. x-axis is a normalized 0..1 input (X/65535) -- exact input signal not pinned; edit values, treat axis as raw fraction."
+    /begin CHARACTERISTIC ACC_decel_limit_curve_ALT_mode_3_0_d000a757_path "ACC_01 lower acceleration limit when a757 != 0 (ACC coded, this car). Same encoding and same violation check as 0x5b71c. The x-axis input is not identified."
       CURVE 0x8005b728 RL_V_UWORD 0 CM_L25 -27.8528 27.8519
       /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_L26 6 0 65535
         AXIS_PTS_REF AP_8005a4f6
@@ -490,7 +490,7 @@ ASAP2_VERSION 1 71
       VAL_BLK 0x800787c2 RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 154
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC acc_accel_profile_curve_7a38c "ACC / cruise accel-profile shaping curve (7x u8 hump: 56,69,84,88,88,69,51). Sits in the ACC cal block near ACC_feature_enable_bitfield_0x7a247 / C_VS_MIN_CRU_functional. S1&S2 raise the profile (S1 also extends the upper end differently than S2). map-call unresolved; raw. Confidence LOW."
+    /begin CHARACTERISTIC acc_accel_profile_curve_7a38c "ACC / cruise accel-profile shaping curve (7x u8 hump: 56,69,84,88,88,69,51). Neighbours belong to the engine start/stop controller, so the ACC assignment is doubtful. S1&S2 raise the profile (S1 also extends the upper end differently than S2). map-call unresolved; raw. Confidence LOW."
       VAL_BLK 0x8007a38c RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 7
     /end CHARACTERISTIC

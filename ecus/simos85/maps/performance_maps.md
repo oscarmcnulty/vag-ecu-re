@@ -31,4 +31,4 @@ fuel pump duty `lpfp_max_duty` @0x43256.
 
 ## Cross-link to FR (Funktionsrahmen)
 The A2L CHARACTERISTIC names are lowercase FR labels: `ip_tq_pow_max*` ↔ FR `TQ_POW_MAX`/`TQI_POW_MAX`,
-`ip_tqi_ref` ↔ `TQI`, `c_vs_*` ↔ FR `C_VS_*` family (incl. cruise `C_VS_MIN_CRU`). See `fr_alignment.md`.
+`ip_tqi_ref` ↔ `TQI`, `c_vs_*` ↔ FR `C_VS_*` family. See `fr_alignment.md`.

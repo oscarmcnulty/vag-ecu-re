@@ -26,7 +26,7 @@ Confidence: **[C]** read the code/bytes · **[M]** measured on-car · **[I]** in
 
 `FUN_800f006c` / `FUN_800f027c` over **cal object #208 `@0x803896ec`** (reached as `*(a9+0x340)`,
 folded in the decompiles as `PTR_WORD_ARRAY_801037a4`). It is the cruise/ACC speed-control
-plausibility monitor — the MED17 analog of Simos8.5's `C_VS_MIN_CRU_MON` — and it is **gated on
+plausibility monitor (Simos 8.5 has no counterpart with a speed floor) and it is **gated on
 `cru_acc_active_flag` (`d000a113`)**, i.e. it only runs when cruise/ACC is the active longitudinal
 controller. That gate is what makes it ACC-specific, unlike every torque monitor.
 

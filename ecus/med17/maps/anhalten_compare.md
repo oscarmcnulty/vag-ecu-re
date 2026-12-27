@@ -9,7 +9,7 @@ Tags: **[C]** read code/bytes · **[M]** measured on-car · **[I]** inferred · 
 
 ## The answer: both are direct, gated relays of the same received bit
 
-### Simos 8.5 [C, from `simos85/maps/acc_flow.md` §7]
+### Simos 8.5 [C, from `simos85/maps/acc_flow.md` §8]
 
 ```
 ACC_01 (0x109) byte7·bit1  ->  decoder 801383e8 (E2E seed 0x08)
@@ -65,10 +65,9 @@ actively regulating.
 
 | barrier | Simos 8.5 | MED17.1.1 |
 |---|---|---|
-| **ECD availability** | `ESP_05` bit 33 `ECD_nicht_verfuegbar`, declared by the ESP/ABS on the shared bus | same — **proved on MED17**, `ecd_relay.md`. Not an engine calibration in either ECU. **[C]** on MED17, **[I]** on Simos |
-| EGAS-L2 min-speed monitor | `C_VS_MIN_CRU_MON` = 15 km/h @ `0x800794ef/f2` | cal #208 `0x80389809` = 15 / `0x8038980e` = 7 (`l2_monitors.md`) |
-| low-speed creep/permission state | CRUC state machine (`8013ef46`/`8013e8aa`) with several sub-15 permission flags (a 2.34 km/h cal, a `1000` ≈ 7.81 km/h launch latch `d000118a`, a `d0007e84` hysteresis) | none — the decel/hold path is cal-map driven with no hardcoded speed literal (`min_speed_l2.md` §3) |
-| creep hysteresis cals | ~7.8 km/h @ `0x800439f8/fa` | none identified as a gate |
+| **ECD availability** | `ESP_05` bit 33 `ECD_nicht_verfuegbar`, declared by the ESP/ABS on the shared bus | same — **proved on MED17**, `ecd_relay.md`. Not an engine calibration in either ECU. **[C]** |
+| EGAS-L2 min-speed monitor | none; the L2 cruise monitor reads no speed | cal #208 `0x80389809` = 15 / `0x8038980e` = 7 (`l2_monitors.md`) |
+| low-speed creep/permission state | none that ends ACC; two speed terms (2.34 km/h, 7.8 km/h) only set sub-flags | none — the decel/hold path is cal-map driven with no hardcoded speed literal (`min_speed_l2.md` §3) |
 | regulating gate | `b28e ∈ {1,5}` | `a362 ∈ {1,5}` |
 | hold enable | runtime `a5a8` (cal-fixed 0) / `a757` / `ad0f` | `a454 == 2` |
 
@@ -76,15 +75,11 @@ actively regulating.
 
 **Not necessarily, and for a reason that has nothing to do with the hold bit.**
 
-1. **Zeroing the L2 monitor does not remove the floor on either car.** The dominant constraint is the
-   ESP's ECD declaration, which is external to both engine ECUs. On MED17 this is proved end to end
-   (`ecd_relay.md`); on Simos the same `ESP_05` bit is on the same bus from the same ESP, so the same
-   constraint is expected to apply. **[C]/[I]**
-2. **The low-speed *decel* behaviour still diverges by construction.** Simos gates hold and decel
-   behind the CRUC state machine (`STATE_CRU_CTL ∈ {1,5}`) fed by several sub-15 permission/creep
-   flags; MED17's hold/decel path is cal-map driven to standstill with no equivalent state machine.
-   Whether Simos brakes to true 0 is decided by the CRUC state machine as a whole, which is untraced —
-   **do not assume a one-literal fix.** **[C mechanism / G on Simos engaged-to-0]**
+1. **The floor on both cars is the ESP's ECD declaration,** which is external to both engine ECUs. MED17
+   has an L2 speed monitor on top of it, Simos has none. **[C]**
+2. **The low-speed behaviour diverges by construction.** Simos relays hold and decel only while its cruise
+   state is 1 or 5, and an ECD withdrawal ends that state. MED17's hold/decel path is cal-map driven to
+   standstill with no equivalent state machine. **[C]**
 3. **The hold bit itself is no longer a source of divergence.** Same wire bit, same destination bit,
    analogous gate. Confirm bit-exactness on a bus capture if it matters, but there is no structural
    reason for the two to differ here.
@@ -95,17 +90,15 @@ actively regulating.
   pair (`0x80389809` = 15 → 0 and `0x8038980e` = 7 → 0) so the monitor does not reimpose its own 15/7
   boundary, recompute the cal-block checksum (`core/checksum`), and verify `TSK_Verzoeg_Anf`
   (`0xd0008d5a`) actually goes non-zero below 15 km/h rather than only checking that TSK_04 grants.
-- **Simos 8.5:** zero `C_VS_MIN_CRU_MON`; the sub-15 CRUC creep/permission flags feed a state machine
-  rather than acting as one removable floor, so matching engaged-to-0 behaviour needs the CRUC machine
-  understood (`8013e8aa`/`8013e47c`), not just the `1000` literal patched.
-- **Both:** neither edit addresses the ESP. Below ~15 km/h the ESP declares ECD unavailable, and the
+- **Simos 8.5:** the engine has no speed floor of its own. It leaves the active state because the ESP
+  reports ECD unavailable; see `../../simos85/maps/low_speed_floors.md`.
+- **Both:** no engine edit addresses the ESP. Below ~15 km/h the ESP declares ECD unavailable, and the
   engine — either engine — obeys.
 
 ## Key addresses
 
-- **Simos:** `801383e8` (ACC_01 decode), `8013ef46` (relay + `STATE_CRU_CTL ∈ {1,5}` gate, `1000`
-  launch-latch literal), `80137a00` (TSK_02 packer), `C_VS_MIN_CRU_MON` `0x800794ef/f2`, creep
-  `0x800439f8/fa`.
+- **Simos:** `801383e8` (ACC_01 decode), `8013ef46` (relay + `STATE_CRU_CTL ∈ {1,5}` gate), `80137a00`
+  (TSK_02 packer).
 - **MED17:** boolean descriptors `0x80034a04` (ACC_01 57\|1) and `0x80034b58` (TSK_02 12\|1);
   `FUN_800b0e94` (`a59b`.0 → `d0000113`.4); `FUN_801405d4` (`d000a33d`, `d0008d5a`); `FUN_80140922`
   (internal standstill flag `d000a35c`, cal #780 `0x803dba70[0x13]` = 1); L2 floor `0x80389809`;

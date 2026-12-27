@@ -9,8 +9,7 @@ First and reference ECU pack. The `core/` tooling is built against this target.
 - **Ghidra language:** `tricore:LE:32:tc176x`
 - **Software-ID block @ 0x80040000:** `8R0907551F`, `S8500L2000000`, `CTUC`
 
-The driving goal is openpilot longitudinal + standstill on this car (memory
-`openpilot-integration-goal`), so the ACC/cruise longitudinal path is the deepest-covered subsystem
+The driving goal is openpilot longitudinal + standstill on this car, so the ACC/cruise longitudinal path is the deepest-covered subsystem
 here; the performance/tuning calibration is covered second.
 
 ## Where things are
@@ -19,59 +18,50 @@ here; the performance/tuning calibration is covered second.
 
 | file | topic |
 |---|---|
-| `acc_flow.md` | **the ACC longitudinal path end to end**: CAN ingress → request formation → CRUC state machine (`STATE_CRU_CTL`) → TSK_02/TSK_04 egress, the `TSK_Anhalten` hold relay, and the two stop-and-go architectures |
-| `low_speed_floors.md` | **the two independent sub-15 km/h mechanisms** — the internal `C_VS_MIN_CRU_MON` latching L2 monitor and the ESP's external ECD permission — plus the 3 km/h thresholds and the cross-ECU comparison with MED17 |
-| `decel_limit_flow.md` | **the −3.0 m/s² decel limit**: functional clamp, L2 plausibility monitor, engine-torque limit, on-car evidence, and how to move it |
-| `edit_targets.md` | **every pinned cal address in one table**, with the direction of each edit |
-| `can_signal_map.md` | CAN acceptance table, the 13 dedicated handlers, the MLB E2E seed rule, and the AUTOSAR-Com buffer architecture |
+| `acc_flow.md` | **the ACC path end to end**: received frames, cruise state machine, torque output, fault state (status 3) with all diagnoses, frames to the ESP |
+| `low_speed_floors.md` | **what happens below 15 km/h**: the ESP withdraws ECD and the engine leaves the active state; what still works with that inhibit masked |
+| `decel_limit_flow.md` | **the −3.0 / +2.0 m/s² limits** on the ACC_01 command and why reaching −3.0 latches a fault |
+| `edit_targets.md` | the ACC calibration addresses in one table |
+| `can_signal_map.md` | received and transmitted frames, how they were identified, checksum and counter checks |
 | `dispatch_tables.md` | recovered function-pointer dispatch tables (the reason much of the CAN/ACC subsystem is unlinked by static call-graph analysis) |
 | `fr_alignment.md` | Funktionsrahmen ↔ binary label alignment |
 | `performance_maps.md` | the named + addressed performance/tuning maps |
 | `tune_diff_analysis.md` | 3-way Original/Stage1/Stage2 diff: every changed cal block, attributed |
 | `simos85.a2l` + `a2l_catalog.csv`, `a2l_symbols.csv` | the canonical calibration store and its generated projections |
-| `map_calls.csv`, `cal_xref.csv`, `cal_ghidra_xref.csv`, `map_consumers.csv`, `perf_*.csv`, `diff_block_addrs.txt` | generated data behind the above |
+| `cal_xref.csv`, `cal_ghidra_xref.csv`, `map_consumers.csv`, `perf_*.csv`, `diff_block_addrs.txt` | generated data behind the above |
 
 ### `analysis/` — method and machine-readable state
 
-`symbols_merged.csv` (function/data names), `function_entries.txt` (every entry vaddr),
-`RE_findings_checksum.md` (integrity model), `obd_read_feasibility.md` (why 8.5 is virtual-read only),
-`uds_dispatch.md` + `uds_dispatch_recovery.md`, `mode09_calid_cvn.md`,
-`CHECKSUM_COUNTER_VALIDATION.md`, `cal_read_method.md`, `symbol_name_audit.md`, `coverage.log`.
+| file | topic |
+|---|---|
+| `RE_findings_checksum.md` | image layout, block CRCs, trailers, start condition |
+| `flash_protocol.md` | reprogramming over UDS, as implemented in CBOOT |
+| `uds_dispatch.md` | UDS services and data identifiers of the application |
+| `mode09_calid_cvn.md` | CALID and CVN |
+| `obd_read_feasibility.md` | why the flash cannot be read over OBD |
+| `cal_read_method.md` | how code addresses calibration data and how to trace it |
+| `symbols_merged.csv`, `function_entries.txt` | confirmed names; every function entry |
+| `symbol_name_audit.md` | why machine-proposed names were removed |
+
 Decompiles (`decompiles_r/` and friends) are **generated, gitignored** — regenerate with `reproduce.sh`.
 
 ## Memory map (2 MB OBD image)
 
 | File offset | Vaddr | Content |
 |---|---|---|
-| 0x00000–0x20000 | 0x80000000 | Bootloader (SBOOT/CBOOT) — **blank in OBD read** |
-| 0x20000–0x30000 | 0x80020000 | Init/vector pointers |
-| 0x40000–0x80000 | 0x80040000 | **Calibration / maps** (Stage1/2 differ here) — `CAL_LO`/`CAL_HI` in `ecu.conf` |
-| 0x90000–0x1F0000 | 0x80090000 | Main ECU-SW code |
+| 0x00000–0x1FFFF | 0x80000000 | SBOOT — **blank in OBD read** |
+| 0x20000–0x33DFF | 0x80020000 | CBOOT: start-up, programming session |
+| 0x40000–0x7FDFF | 0x80040000 | **Calibration** (Stage1/2 differ here) — `CAL_LO`/`CAL_HI` in `ecu.conf` |
+| 0x80000–0x1FFDFF | 0x80080000 | Application (ASW) |
 
-## Integrity model (see `analysis/RE_findings_checksum.md`)
+## Integrity
 
-- **No static cal checksum in the image.** Integrity is enforced at flash-write time by the resident
-  loader (streamed CRC-16, poly 0xA001, init 0xABCD) plus boot RSA-1024 (key ID 0x73). A modified cal
-  flashed via the accepted Pcmflash/OBD path is therefore accepted with no in-file checksum word to
-  patch — but recompute the cal-block checksum (`core/checksum`) before reflash anyway.
-- CRC primitives (re-confirmed by `core/checksum/crc_finder.py`):
-  - CRC32 zlib table @ `0x8009083c`, `crc32_reflected 0x801dc544` (runtime integrity, reflected)
-  - CRC16/ARC table @ `0x800808ec`, `crc16_table 0x800a59f0` (init 0xABCD; UDS transfer blocks)
-  - CRC8/AUTOSAR table @ `0x80080aec`, `checksum8_table 0x800a5a18` (**no callers**)
-- Repro-status bits: #15 = cal CRC, #11 = ECU-SW CRC, #31 = all.
+Every block stores a CRC-32 over itself (polynomial 0x04C11DB7, initial value 0, not reflected; for CAL at
+`0x80040304`) and ends with an RSA-1024-sized trailer. An edited calibration needs a new CRC. Whether CBOOT
+also checks the CAL trailer is open. Details: `analysis/RE_findings_checksum.md`.
 
-## External read paths (bench SBOOT vs OBD) — see `analysis/obd_read_feasibility.md`
-
-Why 8.5 is a *virtual read* over OBD, not a real dump — three doors, all shut over OBD:
-**Door 1** the SBOOT boot-password exploit ([fastboatster/Simos8_SBOOT]) is **bench-only** (entry is a
-PWM-on-boot-pins timing gate, not a bus message) but is the only route to the boot sector
-`0x0–0x20000`; **Door 2** a Simos18-style patch-and-read OBD unlock needs an unsigned-code-write
-primitive (RSA-signature bypass), unbroken on the 8.5 loader; **Door 3** a CCP/XCP `UPLOAD` would need a
-measurement slave — and a static pass over the reproduced decompiles finds none: no CCP/XCP anywhere,
-and the UDS stack has **no `0x23` ReadMemoryByAddress and no `0x35` upload**, only a session+security
-gated write/reflash path and fixed-DID `0x22` reads.
-
-[fastboatster/Simos8_SBOOT]: https://github.com/fastboatster/Simos8_SBOOT
+The flash cannot be read over OBD: neither the application nor CBOOT has a memory-read service, and no
+CCP/XCP handler was found (`analysis/obd_read_feasibility.md`).
 
 ## Calibration map engine
 
@@ -161,10 +151,10 @@ Canonical version-controlled inputs (RE metadata, not firmware code):
 
 ## Open items
 
-- Which of the 13 ACC diagnoses latches below 15 km/h, and whether a signal-only escape exists
-  (`low_speed_floors.md` §6).
-- Naming the relayed CAN diagnosis bits — needs the ACC/brake DBC, external to this image.
-- `d0007baa`'s absolute m/s² scale (runtime gain `b0d4`) versus the FR's 0.005.
-- Full semantic naming of the `d8ce` engage-inhibit word and the `d890` ACC-state byte.
-- Import the remaining map catalog from the WinOLS `.ols` + Funktionsrahmen into the A2L.
-- Obtain a bench/boot read to study SBOOT/CBOOT (RSA, flash loader).
+- Whether CBOOT accepts an edited CAL block with an unchanged trailer, and the limit of its erase counter
+  (`analysis/flash_protocol.md`).
+- `flash/flash_simos85.py` uses a payload encoding that CBOOT rejects.
+- How the ESP reacts when the engine keeps ACC active below 15 km/h (`maps/low_speed_floors.md`).
+- Conditions of diagnoses 290 and 291, and the unidentified stored-fault inputs (`maps/acc_flow.md` §9).
+- Remaining map catalog from the WinOLS `.ols` and the Funktionsrahmen into the A2L.
+- A bench read of SBOOT.

@@ -25,9 +25,10 @@ modified maps. Restrict to the cal region.
 
 `core/checksum/crc_finder.py` recovers CRC tables + polynomials by table-matching. Then
 decide the integrity model: a *static* cal checksum in the image, or integrity enforced
-only at flash-write time? (Simos 8.5: the latter — see
-`ecus/simos85/analysis/RE_findings_checksum.md` §4. Simos 18: ECM3 + AES, handled by
-VW_Flash.)
+only at flash-write time? (Simos 8.5: a CRC-32 per block, stored in the image — see
+`ecus/simos85/analysis/RE_findings_checksum.md`. Simos 18: ECM3 + AES, handled by
+VW_Flash.) Test non-reflected and init-0 variants too: a CRC-32 table in the image does not mean
+that the stored value uses the zlib parameters.
 
 ## 3. Locate the calibration region
 
@@ -130,6 +131,20 @@ re-decompile, re-annotate only what changed — so each pass has strictly more g
 (`verified` / `re-trace` / `fr-trace` / `llm`). An LLM-proposed name is a hypothesis, not a
 finding; cross-reference the supplier Funktionsrahmen or an A2L before promoting one.
 
+**A matching value is not an identification.** On Simos 8.5 a `15` and a `3.0 km/h` constant were taken for
+the cruise speed floors; the code around them was the engine start/stop coordinator. Trace the inputs and
+the consumer of a constant before naming it, and use the checksum seed to identify CAN frames.
+
+### Emulation checks
+
+Emulating a function shows how that function behaves, not that the signal in question reaches it. Run the
+whole chain from the received value to the output, including the module's init function, and confirm that
+the input changes the output.
+
+Ghidra 12.1's TriCore p-code has errors: `MUL.U`/`MADD` into 64-bit registers truncate, and `ADDS.U` and
+the carry of `SUBX` are wrong. `ecus/simos85/ghidra_scripts/EmuAccPath.java` works around them and starts
+with a self-test.
+
 ## 8. Map the calibration
 
 Identify the map-reader framework and walk descriptors to recover dims/axes (Simos 8.5:
@@ -151,8 +166,7 @@ bilinear `kf_interp_u16` @`0x800a5fc0`, descriptor table via `FUN_800a8ff0`;
 ## 9. Patch + re-checksum
 
 Apply byte changes to the cal, then regenerate whatever the integrity model requires
-(Simos 8.5: nothing static in-file; the streamed flash CRC16 poly `0xA001` init `0xABCD`
-is computed by the loader at write time).
+(Simos 8.5: the CAL CRC-32 at `0x80040304`; `ecus/simos85/flash/prep_cal.py`).
 
 ## 10. Flash + validate
 

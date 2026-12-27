@@ -13,7 +13,7 @@ A California BAR / OBD-II inspection uses the **generic** protocol, not VAG diag
 - Service **`0x09`**, InfoType **`0x02`** VIN, **`0x04`** CALID, **`0x06`** CVN.
 
 ## The dispatch chain (confirmed)
-CAN → ISO-TP → UDS service table `0x80085e58` → service dispatcher `80123a28` → **mode**
+UDS service table `0x80085e58` → service dispatcher `80123a28` → **mode**
 dispatcher `FUN_801ba9c8` → **Mode 09 handler `FUN_801ba514`** → InfoType table `0x8008DEF0` →
 leaf handler.
 
@@ -51,53 +51,22 @@ four state getters (`FUN_801b60d8/611c/60fc/6158`, ASCII flag bytes).
   Mode 09 leaf. (Two other block builders, `FUN_801bd238`=`" TEST CBOOT NAME"` /
   `FUN_801bd330`=`"  TEST SPEC NAME"`, are placeholders whose mask bits are off.)
 
-## CVN (InfoType 0x06) — a background CRC32-over-segments, latched to RAM
-Handler **`FUN_801ba764`** emits `count` + 4-byte CVN(s) **big-endian**, read from RAM cells
-`DAT_d00069c8…dc` (one per set component bit; `0x2d` → the single combined word `DAT_d00069c8`).
-Those cells are **not** computed at request time — `FUN_801ba2e4` → `get_checksum_value`
-@`0x80022e50` copies a **precomputed** word out of the diagnostic checksum RAM array
-`0xC03FC1F8[idx]`.
+## CVN (InfoType 0x06)
+`FUN_801ba764` emits `count` + 4-byte CVN(s) big-endian from the RAM cells `DAT_d00069c8…dc`, one per set
+component bit (`0x2d` → the single combined word `DAT_d00069c8`). The values are not computed on request:
+`FUN_801ba2e4` copies them through `80022e50` from the CBOOT result array at `0xC03FC1F8`.
 
-The value there is produced by a **background/scheduled checksum task `FUN_800297ea`**, which
-walks per-component segment descriptors and runs **`crc32_reflected` @`0x801dc544`** — the
-standard **zlib CRC32** (poly `0xEDB88320`, table `0x8009083c`). So **the CVN is a CRC32 over
-the calibration (and ASW/CBOOT) segments.** Covered ranges + the stored **reference CRC32** live
-in flash per component at `region+0x304` (`{ref_crc, seg_count, {start,end}…}`):
+The CRC runs in the background in CBOOT: `800297ea` → `80030f58`. It is polynomial `0x04C11DB7`, initial
+value 0, not reflected, no final XOR — **not** the zlib CRC-32. Stored references and covered ranges are in
+`RE_findings_checksum.md`; the CAL reference is `0xA92A60BC` at `0x80040304`.
 
-| component | reference CRC32 | @ | coverage |
-|---|---|---|---|
-| **CAL** | **`0xA92A60BC`** | `0x80040304` | `[0x40000–0x402FF] + [0x40400–0x7E6FF]` (self-excludes its `0x300` descriptor) |
-| ASW | `0xEFB64C0F` | `0x80080304` | ASW banks |
-| INIT/CBOOT | `0xCDAACEB6` | `0x80020304` | init/vector |
-| BOOT | `0` | `0x80000304` | SBOOT blank in OBD image → not checksummed |
+`FUN_801ba49c` compares the computed value with the stored reference. On a mismatch it sets `d000b46d` and
+the CVN is withheld.
 
-Tamper comparison **`FUN_801ba49c`**: computed-in-RAM vs the stored reference; a mismatch sets
-`UNK_d000b46d` and **withholds the CVN** (pending).
-
-## Smog / tamper implication
-- A **calibration change alters the CAL CRC32.** A tune flashed through the normal signed-reflash
-  path re-establishes a matching computed value *and* reference (`0x80040304`), so the reported
-  CVN is self-consistent; an out-of-band patch that changes cal bytes without updating the
-  latched/reference words is **detectable** (computed ≠ reference → CVN withheld / repro-status
-  clears). This is the mechanism BAR relies on: reported `CALID + CVN` vs the certified value.
-- Because CAL and its reference are **both in the writable cal region** (`0x80040304` is inside
-  `0x40000–0x80000`), the reference is not tamper-proof against a full reflash — it is a
-  *consistency* check, not a signature. (The cryptographic integrity is the RSA boot signature,
-  separate; see `obd_read_feasibility.md`.)
-
-## Refines `RE_findings_checksum.md §4`
-§4 lists `crc32_reflected`'s only caller as `FUN_801dce30` (an 8-byte runtime check) and reads the
-table-driven CRC32 as "runtime, not the programming checksum." That stands for the *programming*
-path, but there **is** a second consumer: the **Mode 09 CVN engine `FUN_800297ea`** runs the same
-CRC32 over the SW/cal segments and compares to the flash references at `region+0x304`. So a
-CRC32-over-cal *does* exist at runtime as the CVN — just not as a field inside the cal payload
-(§4's "no static cal checksum in the image" is still correct: the reference sits in a `+0x304`
-descriptor, not interleaved in the maps, and no per-request recompute gates a write).
+A calibration change therefore changes the CVN if the stored reference is updated, and withholds it if it is
+not. Either way the change is visible to an inspection that compares CALID and CVN with certified values.
 
 ## Key addresses
-Mode 09 `FUN_801ba514`; InfoType table `0x8008DEF0`; CALID `FUN_801ba6b4`→`FUN_801bd36c`
-(SWID `0x80040060/80`), mask `bRam8008ded4=0x2d`; CVN `FUN_801ba764`→`FUN_801ba2e4`→
-`get_checksum_value 0x80022e50`→RAM `0xC03FC1F8[idx]`; compute `FUN_800297ea`→
-`crc32_reflected 0x801dc544` (table `0x8009083c`); references `0x80040304` (CAL `0xA92A60BC`),
-`0x80080304`, `0x80020304`; compare `FUN_801ba49c`; CAN `0x7DF/0x7E0/0x7E8`
-(`0x80082a70`,`0x8002fe24`).
+Mode 09 `FUN_801ba514`; InfoType table `0x8008DEF0`; CALID `FUN_801ba6b4` → `FUN_801bd36c`, mask
+`0x8008ded4` = 0x2d; CVN `FUN_801ba764` → `FUN_801ba2e4` → `80022e50`; CRC `800297ea` → `80030f58` (table
+`0x800311b0`); comparison `FUN_801ba49c`; CAN configuration `0x80082a70`, `0x8002fe24`.

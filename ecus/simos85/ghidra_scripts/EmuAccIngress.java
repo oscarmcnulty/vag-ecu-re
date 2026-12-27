@@ -1,6 +1,6 @@
-// Emulate the REAL ACC_01 (0x109) RX decoder (canrx_ACC_01_DCC1_109 @0x801383e8) on a crafted,
-// E2E-valid frame carrying a positive acceleration command, then chain the decoded signal into the
-// torque controller across an ego-speed sweep -- the ingress->consume longitudinal pipeline on real code.
+// Runs the real ACC_01 (0x109) RX decoder (canrx_ACC_01_DCC1_109 @0x801383e8) on a crafted frame with a
+// valid checksum and counter and prints the decoded signals. The path from there to engine torque is
+// covered by EmuAccPath.java.
 import ghidra.app.script.GhidraScript;
 import ghidra.app.emulator.EmulatorHelper;
 import ghidra.program.model.address.Address;
@@ -40,33 +40,20 @@ public class EmuAccIngress extends GhidraScript {
     // d0007bac = (b4&7)<<8|b3 = 0x66c = 1644 ; phys = 1644*0.005 - 7.22 = +1.0 m/s2
     byte[] frame = {(byte)0x73,(byte)0x01,(byte)0x00,(byte)0x6c,(byte)0x06,(byte)0x00,(byte)0x00,(byte)0x10};
     long FB=0xd0003f00L;
-    println("=== EmuAccIngress: RX-decode 0x109 then chain to torque PI ===");
+    println("=== EmuAccIngress: RX-decode 0x109 ===");
     int xor=0; for(byte b:frame) xor^=(b&0xff);
     println(String.format("frame = 73 01 00 6c 06 00 00 10 ; XOR-all=0x%02x (E2E needs 0x08)", xor));
 
-    // --- link 1: run the real RX decoder 801383e8 on the frame ---
+    // --- run the real RX decoder 801383e8 on the frame ---
     setup(0x801383e8L); mirror(0x80040000L,0x800a0000L);
     emu.writeMemory(A(FB),frame); emu.writeRegister("a4",FB); emu.writeRegister("d4",FB);
     String r1=runTo(2000000L);
     int bac=rU16(0xd0007bacL), a7ae=rU8(0xd000a7aeL), b06a=rU8(0xd000b06aL), b057=rU8(0xd000b057L), a3c0=rU8(0xd000a3c0L);
     double phys = bac*0.005 - 7.22;
-    println(String.format("LINK1 RX-decode [%s]: d0007bac=0x%03x (=%+.2f m/s2)  ACC_Anhalten=%d  Dynamik=%d  Status_ACC=%d  E2E_err(a3c0)=%d",
+    println(String.format("RX-decode [%s]: d0007bac=0x%03x (=%+.2f m/s2)  ACC_Anhalten=%d  Dynamik=%d  Status_ACC=%d  E2E_err(a3c0)=%d",
         r1, bac, phys, a7ae, b06a, b057, a3c0));
     if(bac!=0x66c) { println("  (decode did not land expected 0x66c -- check E2E/counter gate)"); }
 
-    // --- link 2: chain decoded accel into the torque PI 801e9b86 across an ego-speed sweep ---
-    println("LINK2 torque PI 801e9b86 fed the decoded accel, ego sweep:");
-    int savedBac = bac;
-    for(int kv: new int[]{2,5,10,14,20}){
-      setup(0x801e9b86L); mirror(0x80040000L,0x800a0000L);
-      w16(0xd0007bacL, savedBac==0?0x66c:savedBac);   // decoded positive accel carried forward
-      w16(0xd000d644L, kv*128); w16(0xd000da54L, kv*128);
-      w8(0xd000d5c5L,0); w8(0xd000d656L,0); w8(0xd000d657L,0); w8(0xd000d62aL,200);
-      w16(0xd000d5e4L,50); w16(0xd000d5e8L,60); w16(0xd000e2e8L,0); w8(0xd000d60dL,1); w8(0xd000d606L,10);
-      String r=runTo(4000000L);
-      println(String.format("  ego=%2d km/h -> e2c5(standstill)=%d  e2e8(torqOut)=%d  [%s]",
-          kv, rU8(0xd000e2c5L), rU16(0xd000e2e8L), r));
-    }
     emu.dispose();
   }
 }

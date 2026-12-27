@@ -28,26 +28,23 @@ the `CRU_` infix.
 
 | constant | FR meaning (verbatim) | type | res | def. p. | binary |
 |---|---|---|---|---|---|
-| **`C_VS_MIN_CRU`** | "minimal vehicle speed for cruise **activation**" — an activation floor, not a set-speed | u16 | 0.01 km/h (FR); **operative 1/128** | 12415 | **`0x8007a26a` = 3.0 km/h**, read by `cruise_torque_pi_controller` |
-| **`C_VS_MIN_CRU_MON`** | "Minimum threshold for vehicle speed control active"; "Derived from level-1 calibration of `C_VS_MIN_CRU_OFF` minus 2 km/h" (p.2351) | u8 | 1 km/h | 2196 | **`0x800794ef` / `0x800794f2` = 15**, read by `acc_status_error_aggregator`; EGAS-L2 twin `0x800456c0` / `0x800456bd` |
-| `C_VS_MIN_AC_CTL_CRU` | "Lower limit of vehicle speed for acceleration control" | u16 | 0.01 km/h (FR); operative 1/128 | 12502 | **`0x80079536` = 3.0 km/h** (candidate) |
+| `C_VS_MIN_CRU` | "minimal vehicle speed for cruise **activation**" | u16 | 0.01 km/h | 12415 | not located |
+| `C_VS_MIN_CRU_MON` | "Minimum threshold for vehicle speed control active"; "Derived from level-1 calibration of `C_VS_MIN_CRU_OFF` minus 2 km/h" (p.2351) | u8 | 1 km/h | 2196 | not located |
+| `C_VS_MIN_AC_CTL_CRU` | "Lower limit of vehicle speed for acceleration control" | u16 | 0.01 km/h | 12502 | not located |
 | `C_VS_MIN_CRU_MPH` | MPH-market variant | u8 | 1 mph | — | not located |
 
-The FR states no numeric value for `C_VS_MIN_CRU` (the level-1 value lives in the dataset/DAMOS), so the
-binary's 3.0 km/h is fully FR-consistent. Gate logic is a direct raw compare against the 1/128 km/h ego
-signal: `if (ego_speed < C_VS_MIN_CRU) → not active`. The full trace, the operative-versus-FR scale
-caveat and the two independent sub-15 km/h mechanisms are in **`low_speed_floors.md`**.
+Do not match these by value. `0x800794ef` / `0x800794f2` (15), `0x80079536` and `0x8007a26a` (3.0 km/h)
+belong to the engine start/stop coordinator, and `0x800456c0` / `0x800456bd` (15) are cycle counts in the
+EGAS level-2 monitor. No speed floor was found on the ACC_01 torque path; see `low_speed_floors.md`.
 
 Related setpoint variables: `VS_SP_CRU` (active setpoint), `VS_SP_CRU_DISP` (display), `VS_MAX_CRU`
 (max), `STATE_CRU_CTL` (engagement state machine), `CRU_SWI_POS` (stalk).
 
-## ACC deceleration limit and its monitor
+## ACC deceleration limit
 
-The −3.0 m/s² clamp is the FR **`AC_MIN_CRU` / `AC_DCRU_PLAUS`** mechanism (VHSC ch.70, diagnosis
-ch.70.6). Two different scales are in play — the functional clamp is a Kennlinie in cal data at
-u16 850e-6 m/s² **offset-binary** (−3.0 = `0x7237`), while the L2 plausibility monitor works at 0.001
-(−3.0 = −3000). The label-by-label alignment table lives with the mechanism in
-**`decel_limit_flow.md` §5**.
+`AC_MIN_CRU` / `AC_DCRU_PLAUS` (VHSC ch.70, diagnoses ch.70.6) are the FR counterparts of the limit curves
+and of the diagnoses that compare the ACC_01 command with them. The curves are u16 offset-binary at
+850e-6 m/s² (−3.0 = `0x7237`). Mechanism and addresses: `decel_limit_flow.md`.
 
 ## Performance-tuning labels
 

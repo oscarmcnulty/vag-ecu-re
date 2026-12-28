@@ -57,13 +57,20 @@ delayed in the same way with the stock cal at 30 km/h.
 
 ## Braking requests while ECD is withdrawn latch a fault
 
-Clearing the inhibit bit removes the switch to standby but not the consistency check. The engine then still
-asks the ESP to brake when ACC_01 is negative, `ESP_Verz_TSK_aktiv` stays 0, and diagnosis 278 latches
-status 3 (`acc_flow.md` §7). Emulated at 5 and 14 km/h with mask `0xEB`: 0 and -0.1 m/s² stay active, -0.2
-faults after 34 cycles (0.7 s), -0.5 likewise at 14 km/h. The debounce is 30 cycles (`0x800437b2`), it never
-heals (`0x800437b3`), and the input is selected by `0x80043295 = 0x84`. The request at which the brake
-enable switches on depends on engine drag and vehicle mass, which the rig seeds with fixed values: with the speed really falling at 0.3 m/s², -0.3 did not switch it on
-within 0.9 s.
+Clearing the inhibit bit removes the switch to standby but not the consistency check. When a negative request
+needs more than engine drag, the engine still asks the ESP to brake, `ESP_Verz_TSK_aktiv` stays 0, and
+diagnosis 278 latches status 3 after 30 cycles (`acc_flow.md` §7). It never heals (`0x800437b3`); its input is
+selected by `0x80043295 = 0x84`. Emulated with mask `0xEB`:
+
+| start | request | car | result |
+|---|---|---|---|
+| 14 km/h | -0.6 | decelerates as asked | no brake request within 1.2 s |
+| 14 km/h | -1.5 | decelerates as asked | brake request after 0.20 s, fault after 0.84 s |
+| 5, 14 km/h | -0.2 | speed constant, brake pressure present | fault after 0.7 s |
+| 18 km/h | -1.2 | braking continues through 15 km/h | fault 0.6 s after ECD is withdrawn |
+
+The point where the brake request starts depends on engine drag and vehicle mass, which the rig seeds with
+fixed values, so no negative request should be treated as safe.
 
 EPB_01 braking does not avoid this. On the car (18654 ESP_05 frames, 1-14.5 km/h, EPB_01 braking, no
 pedal) `ECD_nicht_verfuegbar` is 1 in all of them and `ESP_Verz_TSK_aktiv` in 2 %. The same frames show no
@@ -85,29 +92,47 @@ It is possible in the engine with one byte. Emulated, not yet tried on the car.
 | | edit | how braking below 15 km/h must be commanded |
 |---|---|---|
 | **A** | `0x80043422`: `0xEF` → `0xEB` | EPB_01, with `ACC_Status_ACC` = 2 (standby) in ACC_01 |
-| B | A plus `0x80043295`: `0x84` → `0x80` | EPB_01, ACC_01 may stay active with the same negative request |
+| **B** | A plus a low-speed point in the brake-enable curve, below | EPB_01; standby only while crossing 15 km/h under braking, then ACC_01 may stay active with the same negative request |
 
-**A is the one to start with.** All diagnoses stay in place, and the engine does not ask the ESP to brake.
-The sender must change to standby within 0.6 s when ECD disappears during a braking request, and must keep
-the standstill rule above.
+**A is the one to start with.** The sender must change to standby within 0.6 s when ECD disappears during a
+braking request, and must keep the standstill rule above.
 
-B was emulated from 16.5 to 12.6 km/h at -0.6 m/s², and through a stop and hold, without a fault. It removes
-the detection of an ESP that does not brake when asked, **at every speed**, and it sends a TSK_02 brake
-request to the ESP below 15 km/h. If the ESP answers with `ESP_Konsistenz_TSK` or `ECD_Fehler`, diagnosis
-279 latches after 5 cycles. ACC_01 = 0 while EPB_01 brakes is not a substitute: the engine controller then
-adds torque against the brake (request 2746 → 4108 in 1.7 s).
+**B: no new ESP brake request below about 16.5 km/h.** The engine asks the ESP to brake only when the force
+demand falls below a threshold curve over speed (`0x80061000`, axis `0x8005a504`, read only by `8013c5d4`;
+result `7ca6`).
+
+| address | u16 stock | edited | meaning |
+|---|---|---|---|
+| `0x8005a506` | 0 | 1600 | axis point 1, 16 km/h |
+| `0x8005a508` | 3000 | 1700 | axis point 2, 17 km/h |
+| `0x80061000` | `0x7FD8` (-40) | `0x58F0` (-10000) | threshold at and below point 1 |
+
+Emulated against the same runs without the curve edit: -1.5 from 14 km/h and -2.5 at 8 km/h make no brake
+request and no fault, a stop and hold likewise; braking at 25 km/h and acceleration through 15 km/h are
+normal. The threshold between 17 and 50 km/h shifts by at most 5 counts. EPB_01 must already be braking at
+17 km/h, because new TSK_02 braking no longer starts below that.
+
+The curve does not end a request that is already active: `d0001181` holds it while
+`ESP_Status_Bremsdruck = 1`, and EPB_01 braking keeps that set. Braking through 15 km/h therefore still
+faults. 8 cycles (160 ms) of `ACC_Status_ACC` = 2 clear the hold.
+
+Clearing bit `0x04` of `0x80043295` would also avoid the fault, but removes the detection of an ESP that does
+not brake when asked at every speed. ACC_01 = 0 while EPB_01 brakes is no substitute either: the engine
+controller then adds torque against the brake (request 2746 → 4108 in 1.7 s).
 
 Block CRC (`../analysis/RE_findings_checksum.md`) to be stored at `0x80040304` after the edit:
 
 | base image | A | B |
 |---|---|---|
-| original | `5D533E19` | `87CFDDD4` |
-| Stage1 | `F964B2DF` | `23F85112` |
-| Stage2 | `50E09E27` | `8A7C7DEA` |
+| original | `5D533E19` | `0FE2AABF` |
+| Stage1 | `F964B2DF` | `ABD52679` |
+| Stage2 | `50E09E27` | `02510A81` |
 
 ## Open
 
-- The ESP's reaction to an engine that reports ACC active below 15 km/h.
+- The ESP's reaction to an engine that reports ACC active below 15 km/h. Its TSK_02 handler ignores a brake
+  request there without a fault (`../../esp8/8R0907379BG/docs/decel_paths.md` §3); how it sets
+  `ESP_Konsistenz_TSK` is not known.
 - Torque build-up when changing from standby to active below 15 km/h.
 - Requests from the transmission, the driver and other torque functions are seeded as inactive.
 

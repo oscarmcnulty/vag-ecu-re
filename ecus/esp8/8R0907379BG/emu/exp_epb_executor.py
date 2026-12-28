@@ -175,6 +175,7 @@ def main():
     print(f"  after expiry {a}: enable low 2 ticks, then high -> {r.state:#x}, counter {r.e.rd(S+2,2)}")
 
     requests_vs_speed()
+    tsk02_below_15()
     hold_level()
 
 
@@ -190,6 +191,29 @@ def requests_vs_speed():
             for _ in range(40): r.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0)
             if i: out.append((k, e.rd(0x403e20, 2), e.rds(0x403ddc)))
         print(f"  {kind}: {out}")
+
+
+def tsk02_below_15():
+    """TSK_02 requests below 15 km/h: arbiter winner and every diagnosis event reported"""
+    print("[6b] TSK_02 request and reported events (0 = no winner, 2 = TSK_02, 3 = EPB_01)")
+    def go(speeds, req, epb=None):
+        r = Rig(); e = r.e; e.wr(0x405cae, 0x10, 1); r.rx(frame(0, 0)); ev = set(); win = []
+        def hook(uc, addr, size, ud):
+            if addr in (0x8473e + SHIFT, 0xa2428 + SHIFT) and uc.reg_read(UC_ARM_REG_R1):
+                ev.add(hex(uc.reg_read(UC_ARM_REG_R0)))
+        h = e.uc.hook_add(UC_HOOK_CODE, hook)
+        for k in speeds:
+            r.speed(k)
+            if epb is not None: r.rx(frame(epb))
+            e.wr(0x408a7a, int(req * LSB) & 0xffff, 2); e.wr(0x408a7d, 1, 1); e.wr(0x408a7c, 1, 1)
+            for _ in range(60): r.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044, 0x64ce4)
+            win.append((k, e.rd(0x403e20, 2)))
+        e.uc.hook_del(h)
+        return win, sorted(ev)
+    print("  starts at 10 km/h  ", go((10, 5, 1), -1.0))
+    print("  slows, then back up", go((20, 14.9, 5, 14.9, 15.2), -1.0))
+    print("  with EPB_01        ", go((20, 14.9, 5), -1.0, -1.0))
+    print("  strength at 10 km/h", [(q, go((10, 10), q)[1]) for q in (-3.0, -3.4, -3.6)])
 
 
 def hold_level():

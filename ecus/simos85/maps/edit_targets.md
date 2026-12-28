@@ -32,6 +32,7 @@ The diagnoses compare against the same curves, so moving a curve moves the fault
 | `0x800437b2` / `b3` | 30 / `0xFF` | diagnosis 278 set / heal debounce | |
 | `0x80043294` | `0x70` | which `b299` bits feed diagnosis 279 | |
 | `0x800437ae` / `af` | 5 / `0xFF` | diagnosis 279 set / heal debounce | |
+| `0x80061000` | 5 × u16, -40 … -75 | force threshold for asking the ESP to brake, over speed (axis `0x8005a504`) | |
 
 The 15 km/h threshold itself is in the ESP.
 

@@ -63,6 +63,13 @@ All three messages use the same static path. No runtime object table is involved
 | 4 | `0x9c788`: all six = requested value | no |
 
 TSK_02 is gated twice: its requester `0x44ae4` also needs a mean wheel speed above 0xF0 = 15.0 km/h.
+
+**A TSK_02 request below 15 km/h is ignored without a fault** [emu]. A request that is active when the speed drops is
+released with a ramp, one that arrives later never starts. No diagnosis event is reported, and only the received value and
+cleared intermediates differ in RAM from a run without a request. The request is not remembered as refused: if it is still
+present above 15 km/h, braking starts again. With EPB_01 active at the same time, EPB_01 wins. `0x408400` bit 4 is set from the
+speed alone. Independent of speed, a request stronger than -3.5 m/s² reports event `0x1a7`; the code has a second limit at
+-2.5 m/s² that was not reached in emulation.
 6. `0x9f190` turns the setpoints into wheel-pressure demands (`actuation_and_com.md`).
 
 ## 4. Response to EPB_01 while moving [car]

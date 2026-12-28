@@ -25,7 +25,7 @@ The diagnoses compare against the same curves, so moving a curve moves the fault
 
 | address | stock | meaning | doc |
 |---|---|---|---|
-| `0x80043422` | `0xEF` | inhibit mask of the state machine; bit `0x04` = ECD unavailable → standby | `low_speed_floors.md` |
+| `0x80043422` | `0xEF` | inhibit mask of the state machine; bit `0x04` = ECD unavailable → standby; `0xEB` keeps ACC active below 15 km/h | `low_speed_floors.md` |
 | `0x80043297` | `0x01` | which `b299` bits form `a5a2`; bit 0 = ECD unavailable | |
 | `0x80043cd0` | `0x01` | ECD input: 1 = `ECD_nicht_verfuegbar`, 0 = `ECD_Fehler` | |
 | `0x80043295` | `0x84` | which `b299` bits feed diagnosis 278; bit `0x04` = ESP does not brake although asked | |
@@ -44,7 +44,7 @@ The 15 km/h threshold itself is in the ESP.
 | `0x8004377a` | 3 | cycles of driver braking until standby |
 | `0x8004377c` | 20 | cycles of driver braking with ACC still "active" until status 3 |
 | `0x800439f8`, `0x800439fa` | 1004, 973 | accelerator pedal thresholds, state 1 ↔ 2 |
-| `0x80043c78` | 300 | creep sub-flag, 2.34 km/h |
+| `0x80043c78` | 300 | creep sub-flag, 3 km/h |
 | `0x80043cf2` | `0xFFFF` | fault word mask |
 | `0x80043296` | `0xFF` | second fault word mask |
 | `0x80043298` | `0xFB` | selector mask for `b298` |

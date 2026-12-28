@@ -43,7 +43,7 @@ that code (`0x800794ef`, `0x800794f2`, `0x8007a26a`, `0x80079536`) belong to sta
 | ACC_01 `ACC_Sollbeschleunigung` | 11 bit, 0.005 m/s², offset −7.22; `0x7ff` = invalid | `0x5a4` | `0x34c` |
 | internal acceleration | u16 **offset-binary**, 850e-6 m/s² per count | `0x8000` | `0x7237` |
 | TSK_02 `TSK_Verzoeg_Anf` | u8, 0.024 m/s², offset −3.984 | `0xa6` | `0x29` |
-| speed | u16, 1/128 km/h | | |
+| speed | u16, 0.01 km/h (`5618`, `7ce8`) | | |
 
 `800a4bbc` (`max_u16`, auto-named `min` by Ghidra) returns the **larger** value; in offset-binary that is
 the weaker braking.
@@ -124,7 +124,7 @@ Each cycle `8013ef46` builds three words:
 | `0x01` | driver braking for 3 cycles (`0x8004377a`) |
 | `0x02` | `b298 = 0` |
 | `0x04` | `a5a2`: ESP reports ECD unavailable |
-| `0x08` | ESP speed signal invalid (`b1c7`) once the car has been faster than 7.8 km/h, or `a335` |
+| `0x08` | ESP speed signal invalid (`b1c7`) once the car has been faster than 10 km/h, or `a335` |
 | `0x10` | gear condition; masked out by `0xEF` |
 | `0x20` | torque monitor fault `a03b` |
 | `0x40` | a required diagnosis has not run (`80086b60`) |
@@ -145,7 +145,7 @@ Transitions:
   `801abc7c` clears it.
 
 No transition compares vehicle speed. The two speed terms in the machine only set sub-flags: `118a`
-(cleared above 7.8 km/h, part of inhibit bit `0x08`) and a creep flag below 2.34 km/h (`0x80043c78`).
+(cleared above 10 km/h, part of inhibit bit `0x08`) and a creep flag below 3 km/h (`0x80043c78`).
 
 `a5ac` = "ACC torque valid" = state ∈ {1, 2, 5, 6} (`80141528`).
 
@@ -212,7 +212,10 @@ so a set of `0xFF` disables the diagnosis and a heal of `0xFF` latches it until 
 Diagnoses 286 and 287 are what latches ACC at −3.0 m/s² (`decel_limit_flow.md`). `b299` bits:
 `0x01` ECD unavailable, `0x02` ESP brakes although never asked, **`0x04` engine asks for braking but
 `ESP_Verz_TSK_aktiv = 0`**, `0x08` ESP still brakes after the request ended, `0x10` `ECD_Fehler`, `0x40`
-`ESP_Konsistenz_TSK`, `0x20`/`0x80` other ESP faults while active. The exact deviation conditions of 290 and 291 are not worked out (**open**).
+`ESP_Konsistenz_TSK`, `0x20`/`0x80` other ESP faults while active. Diagnoses 290 and 291 trip when the car accelerates more than
+1.5 m/s² (filtered; `0x8004302a`, `0x8004302e`) above the setpoint for 125 cycles: 290 while the ESP brakes for
+TSK (`b296 = 2`), 291 otherwise and only while the engine delivers positive drive force. Braking harder than
+requested trips neither.
 
 ## 8. Frames to the ESP
 

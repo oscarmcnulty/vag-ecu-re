@@ -1,5 +1,8 @@
 # Simos 8.5 calibration flasher (our own)
 
+The car will be flashed with a **Scanmatik SM2 and PCMflash**, not with this tool. `prep_cal.py` remains useful to
+check the block CRC of the file.
+
 > **Do not use on a car yet.** `flash_simos85.py` sends dataFormatIdentifier 0xAA with an LZSS payload.
 > The ECU's CBOOT accepts only a rolling-XOR payload without compression (identifier 0x01) and rejects
 > the request after the block has been erased. See `../analysis/flash_protocol.md`.

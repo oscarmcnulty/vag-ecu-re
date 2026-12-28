@@ -80,7 +80,7 @@ public class EmuAccPath extends GhidraScript {
     w8(0xd000ad0fL,1); w8(0xd000a757L,1); w8(0xd000a756L,0); w8(0xd000a5a8L,0);  // ACC coded, ACC_01 mode
     w8(0xd000a736L,1); w8(0xd000a73bL,1); w8(0xd000a753L,1); w8(0xd000a741L,1);     // automatic gearbox -> b29c=1
     w8(0xd000b027L,1); w8(0xd000ad84L,1);                                         // forward drive, 1st gear
-    w16(0xd0005618L,(int)(kmh*128)); w16(0xd00082a2L,900);                         // ego speed, engine 900 rpm
+    w16(0xd0005618L,(int)Math.round(kmh*100)); w16(0xd00082a2L,900);                         // ego speed, engine 900 rpm
     w8(0xd000a16fL,1); w8(0xd0009f57L,1); w8(0xd000a5afL,1);                       // engine running, warm-up done, ready
     w8(0xd00086aeL,0x40); w8(0xd000b1c7L,1);                                       // DCC output port ok; see b1c7 note in acc_flow.md
     for(long a: new long[]{0xd0007b28L,0xd0007fecL,0xd0007a84L,0xd00082d8L,0xd000737cL,0xd0007b12L}) w16(a,12800); // max torques
@@ -108,7 +108,7 @@ public class EmuAccPath extends GhidraScript {
     for(int c=0;c<cycles&&fault.isEmpty();c++){
       inputs(kmh,rearm&&c<10?2:3,accel,ecdOk,mask);   // rearm: 10 cycles ACC standby, then active, at this speed
       if(c==0){ // settle the speed estimator at the new speed (no fake deceleration from the step)
-        int v=(int)(kmh*128); w16(0xd0007ce8L,v); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
+        int v=(int)Math.round(kmh*100); w16(0xd0007ce8L,v); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
         for(long x=0xc00011baL;x<0xc00011e6L;x+=2) w16(x,0x8000); for(long x=0xc00011e6L;x<0xc00011fcL;x+=2) w16(x,v); }
       cycle();
       int st=r8(0xd000b28eL); if(st!=last){ seq.append(String.format(">%d@%d",st,c)); last=st; }
@@ -132,7 +132,7 @@ public class EmuAccPath extends GhidraScript {
       inputs(kmh,3,c>=10&&c<10+hold?raw*0.005:0,ecdOk||c<10,mask);
       w8(0xd000a4f1L,1); w8(0xd000a4eeL,0);
       w8(0xd000ad0fL,1); w8(0xd000ad20L,1); w8(0xd000a16eL,0); w8(0xd000aa39L,0); w8(0xd000a3b4L,1); w8(0xd000b3f9L,4); // b3f9: lever variant consistent with ACC coding
-      if(c==0){ int v=(int)(kmh*128); w16(0xd0007ce8L,v); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
+      if(c==0){ int v=(int)Math.round(kmh*100); w16(0xd0007ce8L,v); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
         for(long x=0xc00011baL;x<0xc00011e6L;x+=2) w16(x,0x8000); for(long x=0xc00011e6L;x<0xc00011fcL;x+=2) w16(x,v); }
       cycle(); if(!fault.isEmpty()) break; call(0x8014614cL);
       String now=String.format("viol=%d/%d err=%d/%d faultword=%04x/%02x a59c=%d state=%d tsk=%d b299=%02x a5a1=%d a58c=%d a5ac=%d",r8(0xd000a580L),r8(0xd000a581L),r8(0xd000aabeL),r8(0xd000aabfL),r16(0xc000118aL),r8(0xd00016e9L),r8(0xd000a59cL),r8(0xd000b28eL),r8(0xd000b28dL),r8(0xd000b299L),r8(0xd000a5a1L),r8(0xd000a58cL),r8(0xd000a5acL));
@@ -140,12 +140,37 @@ public class EmuAccPath extends GhidraScript {
     }
     return String.format("raw %+d (%+.3f) x%d, limits %+.2f/%+.2f",raw,raw*0.005,hold,(r16(0xc00010b2L)-0x8000)*850e-6,(r16(0xc00010e4L)-0x8000)*850e-6)+b+" "+fault;
   }
-  // args: "latch <kmh> <holdCycles> <ok|gone> <maskHex> <raw> [<raw> ...]"  or  "trace <kmh> <accel> <ok|gone> <maskHex> <cycles>"  or  "<accel> <cycles> <kmh> [<kmh> ...]"
+  // Drive profile with changing speed. Cal bytes are patched first ("addr=val,..." or "-"). Each phase is
+  // kmh0:kmh1:cycles:accel:brake:stop[:status] with 20 ms per cycle; ECD is withdrawn below 15 km/h as on the car.
+  // brake: 0 = no braking, 1 = ESP brakes on EPB_01 below 15 km/h (pressure, no ESP_Verz_TSK_aktiv).
+  // stop: 1 = ACC_Anhalten and ACC_Minimale_Bremsung set. status: ACC_Status_ACC, 3 = active (default), 2 = standby. The diagnosis function runs every cycle.
+  void profile(String cal,String[] ph) throws Exception {
+    for(int i=0;i<2;i++) emu.writeMemory(A(RAM[i][0]),snap[i]);
+    int mask=0xEF; if(!cal.equals("-")) for(String c: cal.split(",")){ String[] k=c.split("="); long a=Long.parseLong(k[0],16); int v=Integer.parseInt(k[1],16);
+      if(a==0x80043422L) mask=v; w8(a,v); w8(a|0x20000000L,v); }
+    String prev=""; int n=0; fault=""; int every=getScriptArgs()[0].equals("profile5")?5:25;
+    for(String p: ph){ String[] f=p.split(":"); double v0=Double.parseDouble(f[0]),v1=Double.parseDouble(f[1]),acc=Double.parseDouble(f[3]); int cyc=Integer.parseInt(f[2]);
+      println("phase "+p);
+      for(int c=0;c<cyc&&fault.isEmpty();c++,n++){
+        double v=v0+(v1-v0)*c/cyc; boolean ok=v>=15; int req=r8(0xd000a58cL);
+        inputs(v,f.length>6?Integer.parseInt(f[6]):3,acc,ok,mask); w8(0xd000a4ebL,ok&&req!=0?1:0); w8(0xd000a4f1L,(ok&&req!=0)||f[4].equals("1")?1:0);
+        w8(0xd000a7aeL,Integer.parseInt(f[5])); w8(0xd000a7afL,Integer.parseInt(f[5]));
+        w8(0xd000a4eeL,0); w8(0xd000ad20L,1); w8(0xd000a16eL,0); w8(0xd000aa39L,0); w8(0xd000a3b4L,1); w8(0xd000b3f9L,4);
+        if(n==0){ int q=(int)Math.round(v*100); w16(0xd0007ce8L,q); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
+          for(long x=0xc00011baL;x<0xc00011e6L;x+=2) w16(x,0x8000); for(long x=0xc00011e6L;x<0xc00011fcL;x+=2) w16(x,q); }
+        cycle(); if(!fault.isEmpty()) break; call(0x8014614cL);
+        String now=String.format("state=%d status=%d b299=%02x b296=%d brakeEn=%d fault=%04x/%02x dev290/291/281=%d%d%d",r8(0xd000b28eL),r8(0xd000b28dL),r8(0xd000b299L),r8(0xd000b296L),r8(0xd000a58cL),r16(0xc000118aL),r8(0xd00016e9L),r8(0xd000a582L),r8(0xd000a583L),r8(0xd000a57fL));
+        if(!now.equals(prev)||c%every==0||c==cyc-1) println(String.format("  t=%5.2f v=%4.1f set=%+.2f act=%+.2f REQ=%d a5ac=%d brake=%+.2f | %s",n*0.02,v,(r16(0xd0007c94L)-0x8000)*850e-6,(r16(0xd0007cecL)-0x8000)*850e-6,r16(0xd0007ce0L),r8(0xd000a5acL),(r16(0xd0007c9aL)-0x8000)*850e-6,now));
+        prev=now; } }
+    if(!fault.isEmpty()) println("FAULT "+fault);
+  }
+  // args: "profile[5] <cal|-> <phase> [<phase> ...]"  or  "latch <kmh> <holdCycles> <ok|gone> <maskHex> <raw> [<raw> ...]"  or  "trace <kmh> <accel> <ok|gone> <maskHex> <cycles>"  or  "<accel> <cycles> <kmh> [<kmh> ...]"
   public void run() throws Exception {
     emu=new EmulatorHelper(currentProgram);
     try{ System.setErr(new java.io.PrintStream(new java.io.OutputStream(){public void write(int b){}})); }catch(Throwable t){}
     String[] a=getScriptArgs(); selfTest(); engage();
-    if(a[0].equals("trace")) run(Double.parseDouble(a[1]),Double.parseDouble(a[2]),a[3].equals("ok"),Integer.parseInt(a[4],16),Integer.parseInt(a[5]),true,false);
+    if(a[0].startsWith("profile")) profile(a[1],java.util.Arrays.copyOfRange(a,2,a.length));
+    else if(a[0].equals("trace")) run(Double.parseDouble(a[1]),Double.parseDouble(a[2]),a[3].equals("ok"),Integer.parseInt(a[4],16),Integer.parseInt(a[5]),true,false);
     else if(a[0].equals("latch")) for(int i=5;i<a.length;i++) println(latch(Double.parseDouble(a[1]),Integer.parseInt(a[i]),Integer.parseInt(a[2]),a[3].equals("ok"),Integer.parseInt(a[4],16)));
     else for(int i=2;i<a.length;i++) for(int k=0;k<4;k++)
       println((k==3?"rearm ":"      ")+run(Double.parseDouble(a[i]),Double.parseDouble(a[0]),k==0,k>=2?0xEB:0xEF,Integer.parseInt(a[1]),false,k==3));

@@ -46,9 +46,9 @@ public class EmuDecelGate extends GhidraScript {
     try{ System.setErr(new java.io.PrintStream(new java.io.OutputStream(){public void write(int b){}})); }catch(Throwable t){}
     println("=== EmuDecelGate 8013c5d4: a582 = ACC decel enable ===");
     println("-- Sweep A: ego fixed 10 km/h, vary ECD mode b296 --");
-    for(int m: new int[]{0,1,2}) println(String.format("  b296=%d (ego=10) -> %s", m, runOnce(entry,10*128,m,budget)));
+    for(int m: new int[]{0,1,2}) println(String.format("  b296=%d (ego=10) -> %s", m, runOnce(entry,10*100,m,budget)));
     println("-- Sweep B: ECD mode fixed =2 (available), vary ego speed --");
-    for(int kv: new int[]{2,5,10,14,20}) println(String.format("  ego=%2d km/h (b296=2) -> %s", kv, runOnce(entry,kv*128,2,budget)));
+    for(int kv: new int[]{2,5,10,14,20}) println(String.format("  ego=%2d km/h (b296=2) -> %s", kv, runOnce(entry,kv*100,2,budget)));
     emu.dispose();
   }
 }

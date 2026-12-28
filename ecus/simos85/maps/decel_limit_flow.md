@@ -11,7 +11,7 @@ fault** (status 3, ACC unavailable) when the command itself reaches the limit. T
 
 | curve | address | axis | values |
 |---|---|---|---|
-| minimum, ACC coded | `0x8005b728` | filtered vehicle speed `7ce8`, `0x8005a4f4` | 5 × `0x7237` (−3.000), last cell `0x8000` at 512 km/h |
+| minimum, ACC coded | `0x8005b728` | filtered vehicle speed `7ce8`, `0x8005a4f4` | 5 × `0x7237` (−3.000), last cell `0x8000` at 655 km/h |
 | minimum, GRA coded | `0x8005b71c` | `0x8005a4c4` | 6 × `0x7237` |
 | minimum, follow-to-stop | `0x8005b734` | | all zero, unused |
 | maximum | `0x8005b700` | `0x8005abf4` | 6 × `0x8931` (+2.000) |

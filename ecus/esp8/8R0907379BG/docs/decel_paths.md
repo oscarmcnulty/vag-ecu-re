@@ -77,7 +77,7 @@ The frame is built at `0x201e`-`0x24e2` (task `0x1f12`, checksum `0x5f3be`). It 
 
 | ESP_05 bit | source | meaning |
 |---|---|---|
-| byte 3 bit 3 `ESP_Verz_TSK_aktiv` | `0x4039f4` bit 12, copied by `0x47bd0` to `0x408aa0` | the TSK_02 requester is active. 0 below 15 km/h once the release ramp ends, and 0 while EPB_01 brakes |
+| byte 3 bit 3 `ESP_Verz_TSK_aktiv` | `0x4039f4` bit 12, copied by `0x47bd0` to `0x408aa0` | the TSK_02 requester is active. 0 below 15 km/h once the release ramp ends. EPB_01 has no effect on it: with both requests at 15-20 km/h EPB_01 wins and it stays 1, with EPB_01 alone it is 0 |
 | byte 4 bit 1 `ECD_nicht_verfuegbar` | `0x408400` bit 4, copied by `0x327c4` to `0x407320`; or an ECD error event | `0x44ae4` sets it in every cycle in which the speed is below 15 km/h or the mode is not 0x10, with or without a request |
 | byte 3 bit 5 `ESP_Konsistenz_TSK` | OR of events `0x160`-`0x164` and `0x1a7` | TSK_02 was received wrongly, or it asked for more than -3.5 m/s². Speed plays no part |
 | byte 4 bit 0 `ECD_Fehler` | event `0x165` XOR `0x166`, or `0x4059e0` = 1 | an emergency requester (arbiter id 0x17 or 0x18) wins but the car decelerates too little for 25 or 50 cycles |

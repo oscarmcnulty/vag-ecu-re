@@ -4,6 +4,11 @@ How to write an updated **calibration** (block DB_4) to the AL551 TCU over UDS, 
 bri3d/VW_Flash style. Only DB_4 (the CAL) is touched — CBOOT/ASW are left alone, so a bad CAL
 faults but is recoverable by reflashing the stock CAL (it does **not** brick the bootloader).
 
+The chosen tool for the car is PCMflash with a Scanmatik SM2, not this script. PCMflash module 83 lists the
+AL551 for writing over OBD with checksum correction. Its "virtual read" is not a dump of the car's flash:
+keep the stock FRF as the recovery file. A real read needs module 82 on the bench.
+The calibration is protected by CRC32 only, no signature (below).
+
 ## Flash layout (4 UDS blocks)
 | block | content | flash base | size (uncompressed) | method |
 |-------|---------|-----------|---------------------|--------|

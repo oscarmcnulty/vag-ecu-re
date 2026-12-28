@@ -26,6 +26,14 @@ The full list, including the maps without an A2L name, is in `tune_diff_analysis
 | 0x44512 | 1x6 u8 | Max RPM vs coolant temp | rev limit vs ECT |
 | 0x44518 | 1x4 u8 | Max RPM vs oil temp | rev limit vs oil temp |
 
+## Limit set by the gearbox
+
+The gearbox sends its own torque limit in Getriebe_03, and the engine takes the smaller of that and its own
+ceilings (`801006d0`). It is 610 Nm at the gearbox input, less while the converter slips: about 361 Nm at
+the engine at standstill. The Stage 2 ceiling (520 Nm) stays below it once the converter is locked; Stage 1
+exceeds it in the 658 Nm variant. Calculation and calibration addresses: `../../al551/docs/control_loops.md`
+section 2.
+
 ## Other defined maps (not tuned in Stage1/2, but available)
 ignition dwell @0x73dac, fuel-mass correction `ip_mff_cor` @0x711e4/0x71c24,
 fuel pressure `ip_fup_sp_dui/pu` @0x5edbc/0x5ef4c, knock correction `ip_iga_*_knk` @0x44fc9/0x44fd1,

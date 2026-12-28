@@ -10,7 +10,7 @@ Inputs (pack-relative, committed metadata):
   analysis/can_map.csv         - CAN sender/receiver inventory
   analysis/can_rx_buffers.csv  - RX data-buffer RAM addresses
   analysis/can_tx_buffers.csv  - TX frame-buffer RAM addresses
-  analysis/torque_maps.csv     - input-torque-limit Kennfelder (0x1b0cc0+)
+  analysis/torque_maps.csv     - per-shift maps with a torque axis (0x1b0bf4+)
   analysis/shift_curves.csv    - shift-curve output columns (shared rpm axis)
   opendbc vw_mlb.dbc           - DBC signal layouts (optional; skipped if absent)
 
@@ -38,9 +38,8 @@ RAM_SIGNALS = [
     (0xfff95175, "CHARISMA_FahrPr_latched", "UBYTE", "CM_IDENT", "Latched drive program, echoed Getriebe_04"),
     (0xfff95172, "CHARISMA_FahrPr_input",   "UBYTE", "CM_IDENT", "Drive-program input from Charisma_01(0x385)"),
     (0xfff89454, "CHARISMA_FahrPr_rx",      "UBYTE", "CM_IDENT", "Decoded Charisma_01 drive-program byte"),
-    (0xfff8c814, "TorqueLimit_result_0",    "UWORD", "CM_NM",    "Input-torque-limit map result cell 0"),
-    (0xfff8c81c, "TorqueLimit_result_1",    "UWORD", "CM_NM",    "Input-torque-limit map result cell 1"),
-    (0xfff8c824, "TorqueLimit_result_2",    "UWORD", "CM_NM",    "Input-torque-limit map result cell 2"),
+    (0xfff84b2c, "TqLimit_engine",          "UWORD", "CM_NM",    "Engine-torque limit after converter"),
+    (0xfff958d0, "GE_Langfr_Schutzmom_tx",  "UWORD", "CM_NM",    "Limit sent to the engine, incl. engine drag"),
     (0xfff95524, "TCU_OutputShaftSpeed",    "UWORD", "CM_RPM",   "Output-shaft speed (gear-ratio numerator)"),
     (0xfff95518, "TCU_InputSpeed_gear",     "UWORD", "CM_RPM",   "Per-gear input/turbine speed (6 words 0xfff95518..22)"),
 ]
@@ -101,21 +100,23 @@ def emit():
     for t,sz in (("U8","UBYTE"),("U16","UWORD"),("U32","ULONG"),("S16","SWORD")):
         P(f'    /begin RECORD_LAYOUT RL_{t} FNC_VALUES 1 {sz} ROW_DIR DIRECT /end RECORD_LAYOUT')
     P('    /begin RECORD_LAYOUT RL_AXIS_U16 AXIS_PTS_X 1 UWORD INDEX_INCR DIRECT /end RECORD_LAYOUT')
+    P('    /begin RECORD_LAYOUT RL_AXIS_S16 AXIS_PTS_X 1 SWORD INDEX_INCR DIRECT /end RECORD_LAYOUT')
     P('    /begin RECORD_LAYOUT RL_CURVE_U16 FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT')
-    P('    /begin RECORD_LAYOUT RL_MAP_U16 FNC_VALUES 1 UWORD COLUMN_DIR DIRECT /end RECORD_LAYOUT')
+    P('    /begin RECORD_LAYOUT RL_MAP_U16 FNC_VALUES 1 UWORD ROW_DIR DIRECT /end RECORD_LAYOUT')
 
     # --- shared axes (AXIS_PTS COM_AXIS) ---
     # shift-curve shared rpm input axis lives at record+0 ; a canonical copy is at 0x1d3330
     P('    /* shared shift-curve input axis [1340 2015 3000 3770 4885 6300 7500] rpm */')
     P('    /begin AXIS_PTS AX_shift_rpm "shift input rpm axis (7pt)" 0x1d3330 '
       'NO_INPUT_QUANTITY RL_AXIS_U16 0 CM_RPM 7 0 8000 /end AXIS_PTS')
-    # torque-limit engine-torque column axis [0 48 102 198 300 402 498 600] at first kennfeld+0x1c
-    tq0 = int(tqmaps[0]["kennfeld_addr"],16) if tqmaps else 0x1b0cc0
-    P('    /* torque-limit engine-input-torque column axis (8pt, 0..600 Nm) */')
-    P(f'    /begin AXIS_PTS AX_tq_col "engine input torque axis (Nm)" 0x{tq0+0x1c:06x} '
-      'NO_INPUT_QUANTITY RL_AXIS_U16 0 CM_NM 8 0 600 /end AXIS_PTS')
-    P(f'    /begin AXIS_PTS AX_tq_row "torque-map row axis (10pt)" 0x{tq0+0x4:06x} '
-      'NO_INPUT_QUANTITY RL_AXIS_U16 0 CM_IDENT 10 0 4096 /end AXIS_PTS')
+    tq0 = int(tqmaps[0]["kennfeld_addr"],16) if tqmaps else 0x1b0bf4
+    # the 8-pt axis differs between maps, the torque axis is the same in all of them
+    for r in tqmaps:
+        a=int(r["kennfeld_addr"],16)
+        P(f'    /begin AXIS_PTS AX_shift_x_{a:06x} "shift-map 8-pt axis, quantity not traced" 0x{a+0x8:06x} '
+          'NO_INPUT_QUANTITY RL_AXIS_U16 0 CM_IDENT 8 0 4096 /end AXIS_PTS')
+    P(f'    /begin AXIS_PTS AX_shift_tq "shift-map torque axis (10pt)" 0x{tq0+0x18:06x} '
+      'NO_INPUT_QUANTITY RL_AXIS_S16 0 CM_NM 10 -100 600 /end AXIS_PTS')
 
     # --- MEASUREMENTs: CAN RX raw buffers ---
     P('    /* ---- CAN RX 8-byte frame buffers (on-chip RAM) ---- */')
@@ -138,14 +139,22 @@ def emit():
         P(f'    /begin MEASUREMENT {name} "{cmt}" {dt} {cm} 0 0 0 {hi} '
           f'ECU_ADDRESS 0x{addr:08x} /end MEASUREMENT')
 
-    # --- CHARACTERISTICs: input-torque-limit Kennfelder ---
-    P('    /* ==== TUNABLE: input-torque-limit Kennfelder (gear x mode selected) ==== */')
+    # --- CHARACTERISTICs: engine-torque limit ---
+    P('    /* ==== engine-torque limit (docs/control_loops.md section 2) ==== */')
+    P('    /begin CHARACTERISTIC TQ_LIMIT_GEAR "engine-torque limit per gear at the gearbox input, index 0 = reverse" '
+      'VAL_BLK 0x19a34c RL_U16 0 CM_NM 0 1300 NUMBER 10 /end CHARACTERISTIC')
+    P('    /begin CHARACTERISTIC TQ_LIMIT_CAP "final cap of the engine-torque limit" '
+      'VALUE 0x19684a RL_U16 0 CM_NM 0 1300 /end CHARACTERISTIC')
+    P('    /begin CHARACTERISTIC TQ_LIMIT_2 "second engine-torque limit, fixed value" '
+      'VALUE 0x19172c RL_U16 0 CM_NM 0 1300 /end CHARACTERISTIC')
+    # --- CHARACTERISTICs: per-shift maps with a torque axis ---
+    P('    /* ---- per-shift maps over torque; unit not traced, not torque limits ---- */')
     for r in tqmaps:
         a=int(r["kennfeld_addr"],16); grid=a+0x2c
-        P(f'    /begin CHARACTERISTIC TQLIM_{a:06x} "input-torque limit Nm @0x{a:06x} (10x8 grid)" '
-          f'MAP 0x{grid:06x} RL_MAP_U16 0 CM_NM 0 4950')
-        P('      /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_NM 8 0 600 AXIS_PTS_REF AX_tq_col /end AXIS_DESCR')
-        P('      /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_IDENT 10 0 4096 AXIS_PTS_REF AX_tq_row /end AXIS_DESCR')
+        P(f'    /begin CHARACTERISTIC SHIFTMAP_{a:06x} "per-shift map over torque @0x{a:06x}, unit not traced" '
+          f'MAP 0x{grid:06x} RL_MAP_U16 0 CM_IDENT 0 4950')
+        P(f'      /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_IDENT 8 0 4096 AXIS_PTS_REF AX_shift_x_{a:06x} /end AXIS_DESCR')
+        P('      /begin AXIS_DESCR COM_AXIS NO_INPUT_QUANTITY CM_NM 10 -100 600 AXIS_PTS_REF AX_shift_tq /end AXIS_DESCR')
         P('    /end CHARACTERISTIC')
     # --- CHARACTERISTICs: shift curves (output columns) ---
     P('    /* ==== TUNABLE: shift-curve output columns (shift-RPM thresholds) ==== */')
@@ -158,7 +167,7 @@ def emit():
 
     # --- GROUPs ---
     P('    /begin GROUP CAN "CAN RX/TX buffers" ROOT /end GROUP')
-    P('    /begin GROUP TorqueLimit "input-torque-limit Kennfelder" ROOT /end GROUP')
+    P('    /begin GROUP TorqueLimit "engine-torque limit" ROOT /end GROUP')
     P('    /begin GROUP ShiftPoints "shift-curve output columns" ROOT /end GROUP')
     P('    /begin GROUP Charisma "drive-program (echo-only on this SW)" ROOT /end GROUP')
     P('  /end MODULE')

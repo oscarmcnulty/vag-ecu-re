@@ -8,8 +8,8 @@ performance-relevant control loops (shift points, input-torque limit, drive-prog
 ## Where things are
 ### `maps/` — the tuning description
 - `al551.a2l` — ASAP2 1.71 A2L: MOD_PAR memory map, CAN RX/TX buffer + traced control-loop
-  RAM `MEASUREMENT`s, and `CHARACTERISTIC`s for the **input-torque-limit Kennfelder** and the
-  **shift-curve output columns** (the two headline tuning levers). Regenerate with
+  RAM `MEASUREMENT`s, and `CHARACTERISTIC`s for the **engine-torque limit** and the
+  **shift-curve output columns**. Regenerate with
   `python3 maps/gen_al551_a2l.py` (metadata-only; reads the `analysis/*.csv`).
 
 ### `analysis/` — method + machine-readable state
@@ -17,8 +17,8 @@ performance-relevant control loops (shift points, input-torque limit, drive-prog
   regions, RAM descriptor table). Applied by the pipeline (`ApplySymbols.java`).
 - `can_map.csv` / `can_descriptors.csv` / `can_rx_buffers.csv` / `can_tx_buffers.csv` —
   CAN interface: 55 IDs (9 TX / 40 RX), the 44-record descriptor table, RX databufs, TX frames.
-- `torque_maps.csv` — 38 input-torque-limit Kennfelder (`0x1b0cc0+`, 204 B, engine-torque axis
-  0–600 Nm), gear×mode selected.
+- `torque_maps.csv` — 10×8 shift maps with a −60…600 Nm torque axis (`0x1b0bf4+`, 204 B). Not torque
+  limits; unit not traced.
 - `shift_curves.csv` — 318 shift curves (shared rpm input axis; **output column** is the lever).
 - `cal_axes.csv` / `cal_ptr_tables.csv` / `cal_structure.md` — calibration framework structure.
 - `ram_bases.csv` — RAM descriptor pointer table, resolved by **emulation** (see below).
@@ -30,9 +30,9 @@ performance-relevant control loops (shift points, input-torque limit, drive-prog
 - **Shift points**: scheduler `0x141700`; gear-ratio monitor `FUN_0012fe7e`. Each shift record
   is `0x1C` B (7-pt input rpm axis `[1340..7500]` + 7-pt **output column** = the tunable). The
   high-throttle shift-RPM lever is the ~7250-rpm output cells.
-- **Max torque**: input-torque-limit Kennfelder `0x1b0cc0+` (0–600 Nm axis), selected by
-  gear×mode (`FUN_000b69d4` / `FUN_0010ca26` / `FUN_000deb16`) → result RAM `0xfff8c814` →
-  `GE_MMom_Soll` (CAN 0x082).
+- **Engine-torque limit**: 610 Nm at the gearbox input in all forward gears, 455 Nm in reverse
+  (`0x19a348`), sent as `GE_Langfr_Schutzmom` (Getriebe_03). Lower while the converter slips: 361 Nm at
+  the engine at standstill. Confirmed against drive logs.
 - **CHARISMA**: `CAN 0x385` → `0xfff89454` → latch `0xfff95175` → `Getriebe_04`. On this SW the
   drive-program is **received/latched/echoed only — NOT a shift/torque map selector**; map
   selection is condition-indexed (gear×throttle×temp).
@@ -58,6 +58,6 @@ Ends `done.` with `analysis/coverage.log`: **10,408 functions, 99.9% of live byt
 ~100% of code in functions, 99.0% clean decompile.**
 
 ## Open items
-- Exact per-cell atlas: which shift/torque Kennfeld cell = which gear+program coordinate
+- Exact per-cell atlas: which shift Kennfeld cell = which gear+program coordinate
   (deep in the generated descriptor-dispatch RTE; regions/structure are pinned).
 - A handful of decompiler niceties (pass-by-reference `&slot` accessors fold only via xref).

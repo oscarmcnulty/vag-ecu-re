@@ -19,13 +19,55 @@ Addresses in `8R_full_flash.bin` (Q5). Decompile corpus: `analysis/decompiles_r/
   6300 appears ~900× across `0x1d3000`–`0x1e1200`; lower-ceiling variants use `6250/6200/6367`.
 - Accessed by the shift engine via base+offset (maps are not individually pointer-referenced).
 
-## 2. Max torque  (input-torque limit)
-- **Torque-limit map family: `~0x1b0c50`–`0x1b1900`.** Gear/condition-indexed 8-point curves in
-  **Nm**, e.g. `[750 750 700 650 600 600 600 600]` (high limit), `[650 600 500 400 300 250 250
-  250]`, `[550 550 500 450 400 350 350 300]` (protection). These clamp the input torque the box
-  accepts and drive the engine-torque-reduction request (Getriebe_01.GE_MMom_Soll path,
-  packed by `can_tx_pack_Getriebe_01` @0x073774, frame `0xfff91c88`). Raising these lifts the
-  torque the TCU will hold in gear / not cut.
+## 2. Engine-torque limit  (`GE_Langfr_Schutzmom`)
+The gearbox sends the engine a continuous torque limit in Getriebe_03 (CAN 0x102, bits 32-41, 1 Nm/bit,
+enable bit 12). It is 610 Nm at the gearbox input in every forward gear.
+
+**Calculation**, `tq_protection_calc` `FUN_000ca662` (configuration pointer RAM `0xfff8484c` -> `0x18236c`):
+1. Take the smallest of the per-gear limit, the per-shift limit and the gear x turbine-speed map.
+2. Divide by the converter's torque multiplication (`FUN_000caffa`), giving the limit at the engine.
+3. Apply the slip, special-state and over-temperature limits and the final cap. Result in RAM `0xfff84b2c`.
+4. `can_calc_langfr_schutzmom` `FUN_00146b1c` takes the minimum with two further limits, adds the engine's
+   drag torque and writes the CAN value to `0xfff958d0`.
+
+| calibration | content | effect in this calibration |
+|---|---|---|
+| `0x19a348` | per gear, 10 values: index 0 (reverse) 455 Nm, all others 610 Nm | **the active limit** |
+| `0x19a3b0` | per shift, 10 x 10 | 1300 Nm (no limit) or 150 Nm. In the logs the limit drops to about 94-150 Nm while 1st or reverse engages |
+| `0x19a360` | gear x turbine speed | 1300 Nm throughout, no limit |
+| `0x19684a` | final cap | 1300 Nm, no limit |
+| `0x19a480` | 4 x 4, used once slip is detected in a steady gear | 400 / 425 / 510 / 680 Nm |
+| `0x19ad9c`, `0x19adc4`, `0x19adec` | over temperature (axis 175-181, unit not traced) | 1000 falling to 180 Nm |
+| `0x19172c` | second limit, fixed value (`FUN_001478a8`) | 800 Nm |
+| `0x191cec` | output-torque map for the second limit | 65535 throughout, switched off |
+| `0x190f50`, `0x190f52` | third limit: start value and curve (`FUN_0007f716`) | 3000 Nm start value, curve 500 falling to 0 Nm. Its input is not traced; it did not act in the logged drives |
+
+**Checked on the car.** In 17 logged segments, `GE_Langfr_Schutzmom` minus `MO_Mom_Verlust` is 610 Nm at
+the 5th, 50th and 95th percentile with the converter at equal speeds (11,798 samples, 2nd gear and up).
+With the converter slipping it is lower, because the converter multiplies the engine's torque:
+
+| turbine / engine speed | limit at the engine |
+|---|---|
+| 0 (standstill) | 361 Nm |
+| 0.3 | about 428 Nm |
+| 0.5 | about 475 Nm |
+| 0.7 | about 543 Nm |
+| 0.9 and above | 610 Nm |
+
+**Shift intervention.** `GE_MMom_Soll` (Getriebe_01) is a separate, short reduction. In the logs it was
+enabled only while a shift was running.
+
+**In the engine** (Simos 8.5): `801a55f4` stores the limit in `d0007b98`, `800e99b4` puts it in
+`d000737c`, and `801006d0` takes it as a minimum in the torque path. None of
+these functions raises a fault when the limit acts. If the gearbox frames are lost, `800e99b4` uses its own maps instead
+(`0x800617ac` / `0x8006182c` / `0x800618ac`, at most 448 Nm).
+
+**The 10 x 8 maps at `0x1b0bf4`-`0x1b2ff7` are not torque limits.** They are selected per shift by
+`FUN_000b69d4` / `FUN_0010ca26` / `FUN_000deb16`; the RAM cells `0xfff8c814/81c/824` hold the selected
+index and map pointer, not a torque. Layout: `[0, 8, 0, 10]`, 8-point axis (22...203 in most), 10-point torque axis
+(-60...600 Nm), 80 values that rise with torque and fall along the 8-point axis. That is the shape of a
+clutch-pressure characteristic, but the unit is not traced. Their torque axis ends at 600 Nm, so
+raising the limit above that needs these maps checked as well.
 
 ## 3. CHARISMA (drive program)  → selects the map set
 - CHARISMA = Audi drive-select program; arrives on `Charisma_01` (CAN 0x385, RX). The TCU
@@ -33,7 +75,7 @@ Addresses in `8R_full_flash.bin` (Q5). Decompile corpus: `analysis/decompiles_r/
 - Mechanism: the drive program is an **index into the shift-map pack** (§1) — each program
   (Comfort/Auto/Dynamic/Efficiency/manual) points the shift engine at a different set (the
   `0x4a4`-separated blocks), so the same throttle→RPM lookup yields earlier/later shifts per
-  mode. The torque-limit selection (§2) is likewise condition-indexed. So CHARISMA does not
+  mode. So CHARISMA does not
   change the maps — it **chooses which set of shift/pressure maps is active**; tuning a mode
   means editing that mode's set.
 
@@ -69,7 +111,7 @@ consumer, and pin the exact per-program set count / gear index of the shift & to
 |-------|-------|-------------|
 | Upshift RPM ceiling | `0x1d3000`–`0x1e1200`, `6300`/`7500` cells (~900×) | raise to ~7200 to lift shift RPM |
 | Shift curves | `0x1C`-byte records (7-pt in / 7-pt out), rpm axis `[1340..7500]` | reshape per-gear shift thresholds |
-| Input-torque limit | `0x1b0c50`–`0x1b1900` (Nm curves) | raise to hold more torque in gear |
+| Engine-torque limit | `0x19a348` (per gear, Nm) | see §2; the pressure side ends at 600 Nm |
 | Drive-program (CHARISMA) | descriptor-group / registry index | selects which shift/pressure set is active |
 
 ### Remaining (bounded graph-walk, enabled by dispatch_resolved.csv)
@@ -109,22 +151,6 @@ column** is the commanded value. Output-max distribution: **7250 rpm (174 curves
 high-throttle shift threshold (the real "shift up at ~7250" lever), 6000 (42), 1580/1350
 (62, low-throttle/eco early shifts). To raise shift RPM you edit the **7250 output cells**
 (full inventory: `analysis/shift_curves.csv`), NOT the 6300/7500 input-axis breakpoints.
-
-## Max-torque loop — TRACED (agent, verified)
-**Input-torque-limit Kennfelder: `0x1b0cc0`+, 204-byte records (stride `0xcc`).** Layout: hdr
-`[0,8]` → row axis s16 `[0 10 22 38 63 88 113 141 172 203 -60 -18]` → **col axis u16
-`[0 48 102 198 300 402 498 600]` = engine input torque (Nm, max 600 = 8HP55 rating)** → 10×8 Nm
-grid. Inventory: `analysis/torque_maps.csv`.
-- **Selected by gear × mode/state**: dispatchers `cal_registry_select_by_gear` `FUN_000b69d4`,
-  `tqmap_select_dispatch` `FUN_0010ca26`, `..dispatch2` `FUN_000deb16` index `*(PTR + gear*4 +
-  state*8)`. Pointer registries `0x051d34`–`0x051e38` (+ parallel `0x18532c`).
-- **Full request chain**: gear/state → registry select → torque Kennfeld interp (axis = engine
-  torque) → result RAM `0xfff8c814/81c/824` → generic TX struct (`_DAT_fff91a68 + msgidx*0x28`,
-  msgidx=1) → source buf `0xfff91c90+2..3` → mirror packer `FUN_00073774` → frame `0xfff91c88`
-  → **CAN 0x082 Getriebe_01.GE_MMom_Soll**.
-- To raise held torque: raise the grid cells in the relevant gear×mode Kennfeld(en).
-- Open: the exact store into `0xfff91c90+2` (reached via `_DAT_fff91a68`-based struct, not
-  greppable) and the engine-torque input databuf (Motor_01 0x080 RX, undecoded).
 
 ## CHARISMA — TRACED, and a correction (agent, verified)
 **Full path verified:** CAN `0x385` Charisma_01 → COM engine → decoded byte `0xfff89454`

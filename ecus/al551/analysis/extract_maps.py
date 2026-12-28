@@ -16,15 +16,16 @@ u32 = lambda o: struct.unpack(">I", d[o:o+4])[0]
 CAL_LO, CAL_HI = 0x190000, 0x1FFD60
 W = lambda n: open(os.path.join(HERE, n), "w")
 
-# --- torque-limit Kennfelder: hdr[0,8] + col axis [0 48 102 198 300 402 498 600] ---
+# --- per-shift maps with a torque axis: hdr[0,8,0,10], 8-pt axis, 10-pt torque axis (-60..600 Nm), 80 values ---
+# (not torque limits; the engine-torque limit is 0x19a348, docs/control_loops.md section 2)
 with W("torque_maps.csv") as f:
-    w = csv.writer(f); w.writerow(["kennfeld_addr","stride","col_axis_Nm","grid_max_Nm","note"])
+    w = csv.writer(f); w.writerow(["kennfeld_addr","stride","torque_axis_Nm","grid_max","note"])
     o = 0x1b0000; n = 0
     while o < 0x1b3000 - 0xcc:
         if u16(o) == 0 and u16(o+2) == 8 and [u16(o+0x1c+2*i) for i in range(8)] == [0,48,102,198,300,402,498,600]:
             gmax = max(u16(o+0x2c+2*i) for i in range(80))
-            w.writerow([f"0x{o:06x}", "0xcc(204B)", "0 48 102 198 300 402 498 600", gmax,
-                        "input-torque-limit Kennfeld (10x8), gear x mode selected"]); n += 1; o += 0xcc
+            w.writerow([f"0x{o:06x}", "0xcc(204B)", "-60 -18 0 48 102 198 300 402 498 600", gmax,
+                        "per-shift map, unit not traced"]); n += 1; o += 0xcc
         else: o += 2
     print(f"torque_maps.csv: {n} Kennfelder")
 

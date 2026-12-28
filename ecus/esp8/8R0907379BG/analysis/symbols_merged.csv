@@ -385,3 +385,7 @@ address,name,type,comment,source
 0x00405f7c,epb01_rx_shadow,LABEL,"Receive shadow holding EPB_01 (0x104), frame byte 0 at +0x13; unpacked to 0x405e76..7f.",re-trace
 0x00407580,tsk02_brake_state,LABEL,State struct of the TSK_02 requester 0x44ae4.,re-trace
 0x004077a6,epb01_hold_request,LABEL,Standstill-hold request raised by 0x5d0f8 when entering state 0x1000.,re-trace
+0x0040434c,tsk02_rx_event_164,LABEL,Status of event 0x164 (TSK_02 reception). Events 0x160-0x164 OR 0x1a7 = ESP_Konsistenz_TSK.,re-trace
+0x004043d2,tsk02_event_1a7_too_strong,LABEL,Status of event 0x1a7: TSK_02 request beyond -3.5 m/s2 (reported by 0x448f8). Part of ESP_Konsistenz_TSK.,re-trace
+0x00407320,esp05_src_ecd_unavailable,LABEL,Source of ESP_05 ECD_nicht_verfuegbar; copy of 0x408400 bit 4 made by 0x327c4.,re-trace
+0x00408aa0,esp05_src_verz_tsk_aktiv,LABEL,Source of ESP_05 ESP_Verz_TSK_aktiv; copy of 0x4039f4 bit 12 made by 0x47bd0.,re-trace

@@ -105,7 +105,7 @@ Reception: `com_routing_decoded.md`. Message lists: `can_message_inventory.md`, 
 
 - Speed units: `ESP_v_ref` and the axle speeds are 0.125 km/h per bit (`0x403f38`, clamp ±255.875 km/h); the mean wheel speed
   `0x4066e0` is 1/16 km/h per bit.
-- `0x5bfc` is the transmit scheduler and `0xa2428` only an ARM/Thumb call veneer. How ESP_05 is packed has not been located.
+- `0x5bfc` is the transmit scheduler and `0xa2428` only an ARM/Thumb call veneer. ESP_05 is built at `0x201e`-`0x24e2`; sources of its feedback bits: `decel_paths.md` §3.
 
 ## Read / flash path (goal a)
 **Superseded — see `SECURITY_ACCESS.md`.** This module is TP2.0+KWP2000, not UDS (the "0x27

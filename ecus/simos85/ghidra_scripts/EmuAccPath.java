@@ -1,6 +1,7 @@
 // End-to-end emulation of the ACC_01 -> engine-torque path in Simos8.5, one 10 ms-style cycle at a time:
 //   80141904 speed/accel/vehicle-model estimator   (-> 7ce8 7cec 7cf8 7cfc 7cfe)
 //   80141248 ACC status decode + overall ratio     (-> b29d a5a9 a5a7 b29c 7cd2 7cd6)
+//   8013b0ec cruise plausibility word incl. debounced ECD availability (-> a558 -> a547, plain cruise control only)
 //   8013a754 drag torque / actual torque           (-> 7c74 7c6e 7c76)
 //   801408bc request conditioning + ECD debounce   (-> 7cc6 b296 a5a2 b298)
 //   8013c5d4 accel -> drive torque / brake request (-> 7c8e 7c98 7ca4 7c9a)
@@ -15,8 +16,8 @@ import ghidra.app.emulator.EmulatorHelper;
 import ghidra.program.model.address.Address;
 public class EmuAccPath extends GhidraScript {
   static final long SENT=0xd0003ff0L;
-  static final long[] CHAIN={0x80141904L,0x80141248L,0x8013a754L,0x801408bcL,0x8013c5d4L,0x8013ef46L,0x801411a4L,0x80141528L};
-  static final long[] INIT={0x801ac1b4L,0x801abf64L,0x801ab67cL,0x801abe80L,0x801abb6cL,0x801abc7cL,0x801abf54L,0x801abfe8L,0x801b7674L}; // module resets
+  static final long[] CHAIN={0x80141904L,0x80141248L,0x8013b0ecL,0x8013a754L,0x801408bcL,0x8013c5d4L,0x8013ef46L,0x801411a4L,0x80141528L};
+  static final long[] INIT={0x801ab860L,0x801ac1b4L,0x801abf64L,0x801ab67cL,0x801abe80L,0x801abb6cL,0x801abc7cL,0x801abf54L,0x801abfe8L,0x801b7674L}; // module resets
   EmulatorHelper emu; String fault="";
   Address A(long a){ return currentProgram.getAddressFactory().getDefaultAddressSpace().getAddress(a); }
   void w8(long a,int v) throws Exception { emu.writeMemory(A(a),new byte[]{(byte)v}); }
@@ -141,8 +142,9 @@ public class EmuAccPath extends GhidraScript {
     return String.format("raw %+d (%+.3f) x%d, limits %+.2f/%+.2f",raw,raw*0.005,hold,(r16(0xc00010b2L)-0x8000)*850e-6,(r16(0xc00010e4L)-0x8000)*850e-6)+b+" "+fault;
   }
   // Drive profile with changing speed. Cal bytes are patched first ("addr=val,..." or "-"). Each phase is
-  // kmh0:kmh1:cycles:accel:brake:stop[:status] with 20 ms per cycle; ECD is withdrawn below 15 km/h as on the car.
+  // kmh0:kmh1:cycles:accel:brake:stop[:status[:esp]] with 20 ms per cycle; ECD is withdrawn below 15 km/h as on the car.
   // brake: 0 = no braking, 1 = ESP brakes on EPB_01 below 15 km/h (pressure, no ESP_Verz_TSK_aktiv).
+  // esp (8th field, optional): ESP_05 overrides: K = ESP_Konsistenz_TSK, E = ECD_Fehler, A = ECD reported available, V = ESP_Verz_TSK_aktiv stays 0.
   // stop: 1 = ACC_Anhalten and ACC_Minimale_Bremsung set. status: ACC_Status_ACC, 3 = active (default), 2 = standby. The diagnosis function runs every cycle.
   void profile(String cal,String[] ph) throws Exception {
     for(int i=0;i<2;i++) emu.writeMemory(A(RAM[i][0]),snap[i]);
@@ -154,12 +156,13 @@ public class EmuAccPath extends GhidraScript {
       for(int c=0;c<cyc&&fault.isEmpty();c++,n++){
         double v=v0+(v1-v0)*c/cyc; boolean ok=v>=15; int req=r8(0xd000a58cL);
         inputs(v,f.length>6?Integer.parseInt(f[6]):3,acc,ok,mask); w8(0xd000a4ebL,ok&&req!=0?1:0); w8(0xd000a4f1L,(ok&&req!=0)||f[4].equals("1")?1:0);
+        w8(0xd000a4f5L,0); w8(0xd000a4f4L,0); if(f.length>7) for(char o: f[7].toCharArray()){ if(o=='K') w8(0xd000a4f5L,1); if(o=='E') w8(0xd000a4f4L,1); if(o=='A') w8(0xd000a4f2L,0); if(o=='V') w8(0xd000a4ebL,0); }
         w8(0xd000a7aeL,Integer.parseInt(f[5])); w8(0xd000a7afL,Integer.parseInt(f[5]));
         w8(0xd000a4eeL,0); w8(0xd000ad20L,1); w8(0xd000a16eL,0); w8(0xd000aa39L,0); w8(0xd000a3b4L,1); w8(0xd000b3f9L,4);
         if(n==0){ int q=(int)Math.round(v*100); w16(0xd0007ce8L,q); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
           for(long x=0xc00011baL;x<0xc00011e6L;x+=2) w16(x,0x8000); for(long x=0xc00011e6L;x<0xc00011fcL;x+=2) w16(x,q); }
         cycle(); if(!fault.isEmpty()) break; call(0x8014614cL);
-        String now=String.format("state=%d status=%d b299=%02x b296=%d brakeEn=%d fault=%04x/%02x dev290/291/281=%d%d%d",r8(0xd000b28eL),r8(0xd000b28dL),r8(0xd000b299L),r8(0xd000b296L),r8(0xd000a58cL),r16(0xc000118aL),r8(0xd00016e9L),r8(0xd000a582L),r8(0xd000a583L),r8(0xd000a57fL));
+        String now=String.format("state=%d status=%d a547=%d b299=%02x 278/279=%d%d b296=%d brakeEn=%d fault=%04x/%02x dev290/291/281=%d%d%d",r8(0xd000b28eL),r8(0xd000b28dL),r8(0xd000a547L),r8(0xd000b299L),r8(0xd000aab6L),r8(0xd000aab7L),r8(0xd000b296L),r8(0xd000a58cL),r16(0xc000118aL),r8(0xd00016e9L),r8(0xd000a582L),r8(0xd000a583L),r8(0xd000a57fL));
         if(!now.equals(prev)||c%every==0||c==cyc-1) println(String.format("  t=%5.2f v=%4.1f set=%+.2f act=%+.2f REQ=%d a5ac=%d brake=%+.2f | %s",n*0.02,v,(r16(0xd0007c94L)-0x8000)*850e-6,(r16(0xd0007cecL)-0x8000)*850e-6,r16(0xd0007ce0L),r8(0xd000a5acL),(r16(0xd0007c9aL)-0x8000)*850e-6,now));
         prev=now; } }
     if(!fault.isEmpty()) println("FAULT "+fault);

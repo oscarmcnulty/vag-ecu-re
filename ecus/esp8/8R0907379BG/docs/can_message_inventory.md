@@ -18,7 +18,8 @@ decode/can_routing_tables.py` (writes `decode/can_inventory.csv`). 334 distinct 
 
 ## TX (composed and sent by the ESP)
 ESP_01 `0x100`, ESP_02 `0x101`, ESP_03 `0x103`, ESP_05 `0x106`, ESP_08 `0x11e`. ESP_05 carries the brake feedback (`ESP_Bremsdruck`,
-`ESP_Verz_EPB_aktiv`, `ESP_Status_Bremsdruck`). The code that packs these frames has not been located.
+`ESP_Verz_EPB_aktiv`, `ESP_Status_Bremsdruck`). ESP_05 is built at `0x201e`-`0x24e2`
+(`decel_paths.md` §3).
 
 ## Received longitudinal / brake-relevant messages (named)
 | canid | msg | carries (DBC) |

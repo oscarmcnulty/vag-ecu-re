@@ -72,6 +72,19 @@ speed alone. Independent of speed, a request stronger than -3.5 m/s² reports ev
 -2.5 m/s² that was not reached in emulation.
 6. `0x9f190` turns the setpoints into wheel-pressure demands (`actuation_and_com.md`).
 
+### What the ESP reports back in ESP_05 [static, emu]
+The frame is built at `0x201e`-`0x24e2` (task `0x1f12`, checksum `0x5f3be`). It has no "request refused" flag:
+
+| ESP_05 bit | source | meaning |
+|---|---|---|
+| byte 3 bit 3 `ESP_Verz_TSK_aktiv` | `0x4039f4` bit 12, copied by `0x47bd0` to `0x408aa0` | the TSK_02 requester is active. 0 below 15 km/h once the release ramp ends, and 0 while EPB_01 brakes |
+| byte 4 bit 1 `ECD_nicht_verfuegbar` | `0x408400` bit 4, copied by `0x327c4` to `0x407320`; or an ECD error event | `0x44ae4` sets it in every cycle in which the speed is below 15 km/h or the mode is not 0x10, with or without a request |
+| byte 3 bit 5 `ESP_Konsistenz_TSK` | OR of events `0x160`-`0x164` and `0x1a7` | TSK_02 was received wrongly, or it asked for more than -3.5 m/s². Speed plays no part |
+| byte 4 bit 0 `ECD_Fehler` | event `0x165` XOR `0x166`, or `0x4059e0` = 1 | an emergency requester (arbiter id 0x17 or 0x18) wins but the car decelerates too little for 25 or 50 cycles |
+
+A refusal below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
+engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
+
 ## 4. Response to EPB_01 while moving [car]
 Fit over 66 windows, 216 s, 8 routes, 4-15 km/h, no pedals:
 
@@ -131,7 +144,7 @@ For an indefinite hold, hand over to the parking brake (`autohold_and_standstill
   1.12 m/s² and not a low-speed brake path. No link from ACC_10 to it was found; the `anb_*` names are historical.
 - Why ACC_10 braking ended at 15 km/h on car. Its requesters did not engage in emulation because not all inputs are seeded.
 - The meaning and units of the setpoints and timing bytes, and the valve and pump response.
-- How ESP_05 is assembled for transmission. The code once labelled as its packer is the receive decoder of §2.
+- What puts the state of `0x4059e0` to 1, the second source of `ECD_Fehler`.
 
 ## Reproduce
 `emu/.venv/bin/python emu/exp_epb_executor.py` for §2-§6; `emu/exp_arbitration.py` and `emu/exp_speedgate.py` for §3.

@@ -77,6 +77,27 @@ pedal) `ECD_nicht_verfuegbar` is 1 in all of them and `ESP_Verz_TSK_aktiv` in 2 
 other obstacle: `ECD_Fehler` and `ESP_Konsistenz_TSK` are never set and `ESP_Fahrer_bremst` in 0.01 %. The
 engine was in standby in all of them, so they do not show how the ESP reacts to an active engine.
 
+## How the engine notices that the ESP did not brake
+
+The ESP sends no refusal. The engine compares its own request with four ESP_05 bits (sources in the ESP:
+`../../esp8/8R0907379BG/docs/decel_paths.md` §3) and with the measured acceleration:
+
+| feedback | when below 15 km/h | engine reaction |
+|---|---|---|
+| `ECD_nicht_verfuegbar` = 1 | always | stock: standby, no fault. With `0xEB`: ignored by the state machine |
+| `ESP_Verz_TSK_aktiv` = 0 while the engine asks | whenever a brake request exists | diagnosis 278 after 30 cycles, 0.6 s: status 3, latched |
+| `ESP_Konsistenz_TSK` = 1 | not caused by speed: TSK_02 reception error, or a request beyond -3.5 m/s² | diagnosis 279 after 5 cycles, 0.1 s: status 3, latched |
+| `ECD_Fehler` = 1 | not caused by TSK_02: an emergency request missed its target | diagnosis 279, as above |
+| car accelerates 1.5 m/s² above the setpoint | possible downhill or with wrong torque | diagnosis 290 / 291 after 125 cycles, 2.5 s |
+
+Emulated for the first four rows. In the stock car the first row acts within two cycles and removes the request, so 278 is
+not reached; it becomes reachable with `0xEB`. All of them are evaluated in the engine. The ESP stores no event for an
+ignored request.
+
+A second ECD input exists: `8013b0ec` debounces the same bit for 5 cycles into `a558`, which clears `a547`. With ACC coded this
+changes neither state nor torque (emulated with `a572` = 0 and 1); it serves plain cruise control. Likewise trouble codes `0x93`
+(`ESP_Konsistenz_TSK`) and `0xC2` (`ECD_Fehler`) in `80167980` are only evaluated when plain cruise control is coded.
+
 ## Standstill: torque is wrong at exactly 0 km/h
 
 `80141248` computes the drive ratio `7cd2` from engine speed and vehicle speed. When the speed is exactly 0
@@ -131,8 +152,7 @@ Block CRC (`../analysis/RE_findings_checksum.md`) to be stored at `0x80040304` a
 ## Open
 
 - The ESP's reaction to an engine that reports ACC active below 15 km/h. Its TSK_02 handler ignores a brake
-  request there without a fault (`../../esp8/8R0907379BG/docs/decel_paths.md` §3); how it sets
-  `ESP_Konsistenz_TSK` is not known.
+  request there without a fault (`../../esp8/8R0907379BG/docs/decel_paths.md` §3).
 - Torque build-up when changing from standby to active below 15 km/h.
 - Requests from the transmission, the driver and other torque functions are seeded as inactive.
 

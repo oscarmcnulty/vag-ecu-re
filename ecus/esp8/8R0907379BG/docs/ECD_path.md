@@ -33,8 +33,8 @@ ESP_05 (CAN 0x106) `ECD_nicht_verfuegbar` (byte4 bit1): `0->1` @15.21 km/h (down
 km/h (up) across 4 logs — a clean ~15 km/h threshold. Matches the hardcoded `0x78` + short debounce.
 
 ## CAN egress
-`ECD_nicht_verfuegbar` = ESP_05 byte 4 bit 1, sent by this ECU. The gate and the logged signal switch at the same speed; the code that
-packs the flag into ESP_05 has not been located.
+`ECD_nicht_verfuegbar` = ESP_05 byte 4 bit 1, sent by this ECU. It is `0x408400` bit 4, which
+`0x44ae4` recomputes every cycle from speed and mode; the full chain is in `decel_paths.md` §3.
 
 ## Flashing the threshold
 Four immediates carry the 15 km/h (0x78) limit, one byte each (0.125 km/h per bit):

@@ -176,6 +176,7 @@ def main():
 
     requests_vs_speed()
     tsk02_below_15()
+    esp05_feedback()
     hold_level()
 
 
@@ -214,6 +215,35 @@ def tsk02_below_15():
     print("  slows, then back up", go((20, 14.9, 5, 14.9, 15.2), -1.0))
     print("  with EPB_01        ", go((20, 14.9, 5), -1.0, -1.0))
     print("  strength at 10 km/h", [(q, go((10, 10), q)[1]) for q in (-3.0, -3.4, -3.6)])
+
+
+def esp05_feedback():
+    """The feedback bits of ESP_05, built by the packer code itself (0x201e-0x24e2)"""
+    print("[6c] ESP_05 feedback: (Verz_TSK_aktiv, Konsistenz_TSK, ECD_Fehler, ECD_nicht_verfuegbar)")
+    def pack(e):
+        obj, sp = 0x40f000, 0x40ef00
+        e.wr(0x408aa0, e.rd(0x4039f4, 1) >> 4 & 1, 1)       # copy made by 0x47bd0
+        e.wr(0x407320, e.rd(0x408400, 1) >> 4 & 1, 1)       # copy made by 0x327c4
+        ctx = e.uc.context_save()
+        for i in range(8): e.wr(obj + 8 + i, 0, 1)
+        e.wr(sp + 0xa0, 0x4059e0, 4); e.uc.reg_write(UC_ARM_REG_SP, sp)
+        for a, b in ((0x2030, 0x20a8), (0x2176, 0x21d6), (0x23a8, 0x23c4)):
+            e.uc.reg_write(UC_ARM_REG_R2, obj); e.uc.reg_write(UC_ARM_REG_R3, 0x404344)
+            e.uc.emu_start((a + SHIFT) | 1, b + SHIFT, count=400)
+        e.uc.context_restore(ctx)
+        b3, b4 = e.rd(obj + 0xb, 1), e.rd(obj + 0xc, 1)
+        return b3 >> 3 & 1, b3 >> 5 & 1, b4 & 1, b4 >> 1 & 1
+    def go(steps):
+        r = Rig(); e = r.e; e.wr(0x405cae, 0x10, 1); r.rx(frame(0, 0)); out = []
+        for k, q in steps:
+            r.speed(k); e.wr(0x408a7a, int(q * LSB) & 0xffff, 2); e.wr(0x408a7d, 1 if q else 0, 1); e.wr(0x408a7c, 1, 1)
+            for _ in range(60): r.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044, 0x64ce4)
+            out.append((k, q, pack(e)))
+        return out
+    print("  slows, then back up", go(((20, -1.0), (14.9, -1.0), (5, -1.0), (15.2, -1.0))))
+    print("  strong request     ", go(((20, -3.0), (20, -3.6))))
+    for ev in (0x160, 0x161, 0x162, 0x163, 0x164, 0x165, 0x166, 0x1a7):
+        r = Rig(); e = r.e; e.wr(0x408400, 0, 1); e.wr(0x404084 + 2 * ev, 1, 1); print(f"  event {ev:#x} failed:", pack(e))
 
 
 def hold_level():

@@ -378,41 +378,41 @@ ASAP2_VERSION 1 71
         AXIS_PTS_REF AP_8005a4f6
       /end AXIS_DESCR
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC speed_limiter_setpoint_table_43c2c "ROLE (VERIFIED, code): vehicle-speed (Vmax) limiter setpoint table. 5x u16 @0x43c2c indexed by DAT_d000b3bb (0-4; [0-3]=full, [4]=reduced), read as *(u16*)(sel*2 + 0x80043c2c) in 800dd3a4.c:70-74 and 8017338c.c:33-46. The value is consumed IN VEHICLE-SPEED UNITS -- speed error = clamp(Ramd0005618 - setpoint) -> limiter flag UNK_d0001711 + PI governor -> limiting torque Ramd0007fec (8017338c.c:456-533). A quantity subtracted from road speed to form an error MUST be a speed => not torque/rpm/temp/load. FR-NAME (CANDIDATE): V_PVS_MAX / VHSL ch.71 (def p.11385) -- right chapter+role, but FR carries no addresses so the exact token is unproven. SCALING (CANDIDATE): 1/128 km/h => 32000=250.0, stock 20300~159. TUNE: [0-3] 20300->30000->32000."
-      VAL_BLK 0x80043c2c RL_V_UWORD 0 CM_L3 0 511.99
+    /begin CHARACTERISTIC speed_limiter_setpoint_table_43c2c "Vehicle speed limiter, 5x u16 indexed by b3bb (0-4), 0.01 km/h: 203.0 x4, 80.0. Read by 800dd3a4 and 8017338c, compared with vehicle speed d0005618."
+      VAL_BLK 0x80043c2c RL_V_UWORD 0 CM_L2 0 511.99
       MATRIX_DIM 5
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC tq_factor_block_55e64_unattributed "Factor block (unity=0x8000=>1.0), 16x u16 @file 0x55e64, stock 0.60-0.77; BOTH tunes overwrite to unity (a torque/charge reduction removed). CONSUMER UNRESOLVED: 0x55e64 is read nowhere in the decompiles (consumed via an unresolved base+index). The adjacent POW/MAX factor chain in FUN_800fed30 that writes max-torque Ramd0007a84 via *0x8000 reads 0x55e84/0x55da4/0x55e24/0x55d44, NOT this block -- the earlier FAC_TQI_POW_MAX/FUN_800fed30 attribution was a +16B window artefact and is WITHDRAWN. Confidence LOW."
+    /begin CHARACTERISTIC tq_max_factor_55e24_rows4_5 "Last two rows of the 6x8 factor map 0x80055e24 (unity 0x8000), read by 800fed30; multiplies the maximum clutch torque."
       VAL_BLK 0x80055e64 RL_V_UWORD 0 CM_L17 0 2
       MATRIX_DIM 16
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC curve_55f04_factor "1-D factor curve (unity=0x8000), 6x u16 @file 0x55f04, stock 31949 (0.975); STAGE1 ONLY -> 0x7FFF, Stage2 stock. Consumer FUN_801647c0 (lookup_kennlinie 0x55f04 over axis 0x422f2); role not yet pinned. NOTE the min-torque reserve mechanism (scales Ramd0007b14-Ramd0009e18 -> min-torque limit Ramd0007a80 in FUN_801006d0) belongs to the ADJACENT curve 0x55f10, NOT this block -- earlier FUN_801006d0 attribution WITHDRAWN. Confidence LOW."
+    /begin CHARACTERISTIC cruise_full_load_threshold_55f04 "Share of maximum torque (0x8000 = 1) above which the cruise torque request d0007ce0 counts as full load, over rpm axis 0x422f2. Read by 801647c0."
       VAL_BLK 0x80055f04 RL_V_UWORD 0 CM_L17 0 2
       MATRIX_DIM 6
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC tq_upper_limit_57620 "Upper torque-limit value (torque units, raw). 12x u16 @file 0x57620 read by FUN_8014e668 (lookup_kennfeld_map 0x57620, axes 0x56d20/0x56e60) and slew/hysteresis-limited into Ramd0007af8; FUN_8011a6ac then applies it as a DIRECT upper clamp min(torque, Ramd0007af8*16) (8011a6ac.c:143-155). Lowering 973->922 (Stage1=Stage2; companion @0x5774e 922->891) therefore TIGHTENS this torque cap slightly -- the earlier EFF_TQI_COR_CUS '/1024 reference, biases torque up' reading is WITHDRAWN (it is a torque value, not a factor); FUN_8011c128 is NOT a consumer (it reads 0x576e0). Confidence LOW (role); raw scaling."
-      VAL_BLK 0x80057620 RL_V_UWORD 0 CM_IDENTITY 0 65535
+    /begin CHARACTERISTIC lambda_full_load_57620 "Lambda at full load (1/1024) over time since full load (axis 0x56e60) and rpm (axis 0x56d20), 8x12. Read by 8014e668 into d0007af8, upper limit of the lambda setpoint in 8011a6ac."
+      VAL_BLK 0x80057620 RL_V_UWORD 0 CM_L27 0 65535
       MATRIX_DIM 12
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC monitor_load_window_4eb6c "ROLE (VERIFIED, code): rpm-indexed upper/lower window (per bank) that a modeled load/charge signal must fall within to ENABLE a diagnostic. FUN_8012df54: upper = kl_interp(0x4eb6c)+tol, lower = kl_interp(0x4eb78)-tol over rpm axis 0x4148d; if lower<=DAT_d000753a<=upper set the enable bit, else 0; the bit is AND-ed into a monitor-enable (never modifies a signal) => a condition gate, not a limit. 2-bank loop. FR-NAME (CANDIDATE): ABC_INC_LOAD_* family -- windowed signal is a modeled load (float charge model FUN_800bc788), exact FR token not pinned. TUNE: STAGE2 -> 0x002f (first 6) + 0xffff (next 6) = empty window => monitor never enables (defeated); Stage1 stock. Load-signal scaling not pinned -> raw."
+    /begin CHARACTERISTIC exhaust_diag_load_window_4eb6c "Load window (0.0211948 mg/stroke) that enables an exhaust diagnosis, upper curve 0x4eb6c and lower curve 0x4eb78 over rpm axis 0x4148d. Read by 8012df54; result a11f enables the downstream lambda sensor diagnoses in 800e4aac."
       VAL_BLK 0x8004eb6c RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 12
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC block_6d3ac_consumer_unresolved "Correction/threshold block (unity=1024), 12x u16 @0x6d3ac (1014,968,916,894,1024...; non-monotonic = data, not an axis). CONSUMER UNRESOLVED: no map-call resolves INTO [0x6d3ac,0x6d444). The injection-monitor FUN_8017ecb8 reads grids at 0x6d444/0x6d504/0x6d5c4/0x6d684/0x6d8a4 -- all AT or PAST this block's end -- so the earlier ip_mff_mon_thresh/FUN_8017ecb8 binding was an adjacency artefact and is WITHDRAWN (same trap as 0x55e64). Fuel/injection region (near ip_mff_cor@0x711e4). STAGE2 ONLY reshapes (1014->993, tail 1017->956); Stage1 stock. Confidence LOW; binding unverified."
+    /begin CHARACTERISTIC egt_model_ref_lambda_6d354_part1 "Part of the 10x12 map 0x8006d354: reference lambda (1/1024) of the exhaust temperature model over rpm and load. Read by 80119728 into d00097e0. Not the mixture setpoint."
       VAL_BLK 0x8006d3ac RL_V_UWORD 0 CM_L27 0 64
       MATRIX_DIM 12
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC torque_monitor_permissible_dev_40940 "ROLE (VERIFIED, code): engine-torque monitor two-sided permissible-deviation curves. FUN_8013273c builds deviation = min(torque_model@0x49174, Ramd0007616) - ref, tests it vs kl_interp curves 0x4093e (positive/upper) and 0x40946 (negative/lower), offset-binary (thr-0x8000); exceedance -> debounce -> fault 0x10/0x11 -> DTC latch update_control_flags_800a8b20 (DAT_d0009fbc..). The ONLY consequence is a fault/DTC (no torque/actuator output on this path) => a MONITOR, not a control clamp. Larger cell => harder to trip. FR-NAME (CANDIDATE): Momentenueberwachung / EGAS L2 -- role-accurate, but the specific FR characteristic token is not pinned (several torque monitors exist). TUNE: STAGE2 first cells @0x40940 -> 0xFFFF => over-torque can never assert (monitor defeated); Stage1 stock. Raw internal torque unit."
+    /begin CHARACTERISTIC load_map_ctl_max_limit_40940 "Last three values of curve 0x8004093e: permitted deviation of the pressure ratio from the model, raw (x-0x8000)/4096. Exceeding it raises fault 431 load_map_ctl_max (P0235) in 8013273c. Not a torque monitor."
       VAL_BLK 0x80040940 RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 3
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC redundant_estimate_dev_tol_40abc "ROLE (VERIFIED, code): max-allowed |deviation| between two redundant filtered estimates in a rationality monitor. FUN_80163528 forms pairwise clamped-subtracts (800a5798) of {d0007600, d00075be, d00075c4}; iVar20 = abs(d00075be - d00075c4); if sRam80040abc < iVar20 -> debounce -> fault UNK_d0001f6f. Compared DIRECTLY against an absolute difference to raise a fault => a deviation tolerance, not a setpoint/gain. FR-NAME: UNKNOWN -- the physical signal d00075be/c4 is not identified, so no FR token is assigned. TUNE: STAGE2 1508->2412 (+60%, looser); Stage1 stock. ROLE verified; which-signal identity unproven."
+    /begin CHARACTERISTIC map_plaus_tolerance_40abc "Permitted difference between pressure signals in diagnosis 442 map_plaus (P0236), 0.0829175 hPa: 125 hPa. Read by 80163528."
       VALUE 0x80040abc RL_V_UWORD 0 CM_IDENTITY 0 65535
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC thermal_permissive_gate_thresh "Thermal permissive-gate threshold (EGTR/BTS family). 1x u16 @file 0x423ce. FUN_800ffba8:614 compares (<=) it to the MEAN of the two offset-corrected per-bank modeled temps ((DAT_d0009814-0x1112)+(DAT_d0009816-0x1112))>>1; when the mean REACHES the threshold the permissive flag DAT_d0000fa1 is CLEARED (high temp inhibits the enable) -- it gates a permissive, NOT a limit-request assert (earlier 'half the max / protection engages' wording corrected: it is a SUM>>1=mean, and polarity is inverted). STAGE2 ONLY 13600->14400 (+5.9%) => inhibit engages later. Confidence MEDIUM (role)."
+    /begin CHARACTERISTIC exhaust_temp_inhibit_423ce "Exhaust temperature above which 800ffba8 clears d0000fa1, compared with the mean of both banks, 1/16 degC: 850."
       VALUE 0x800423ce RL_V_UWORD 0 CM_IDENTITY 0 65535
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ip_iga_spark_correction_bank "Ignition spark-advance (IGA/Zuendwinkel) map bank, diff-caught region 0x7865b (+ sibling maps @0x7870e, @0x787c2). FUN_8011d2b4/800cea0c/800d559c interpolate the bank (process_calibration_data_800a5b80 / calculate_adjusted_value_800a5d40) into OFFSET-BINARY per-bank corrections d000b805/d000b808 (=cVar-0x80, signed) that are ADDED into the per-cylinder spark-correction chain (80099e38 -> DAT_d0001821; 800fdb6c -> UNK_d000af8d). Stage1=Stage2 +1..2 raw = more advance (directional). NOTE 0x7865b is odd-aligned, most plausibly the bank AXIS (Stuetzstellen) not the data grid; exact 0x7865b->consumer binding unproven. It is an additive bidirectional correction, not the absolute base angle. Confidence MEDIUM (=ignition domain); raw scaling. MATRIX_DIM = diff extent."
+    /begin CHARACTERISTIC ip_iga_7861c_part1 "Part of ignition map 0x8007861c, 16 rpm x 12 loads, u8, 0.375 deg - 35.625. First of three maps at a spacing of 0xc0, read by 8011d2b4 and interpolated by an operating-mode value."
       VAL_BLK 0x8007865b RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 129
     /end CHARACTERISTIC
@@ -422,75 +422,75 @@ ASAP2_VERSION 1 71
        blocks. Names/roles are grounded in core/diff/diff3.py + maps/map_consumers.csv +
        maps/tune_diff_analysis.md; confidence is stated per-object (see its OLS-provenance
        section for the extraction offset and stored-order caveat). */
-    /begin CHARACTERISTIC torque_monitor_config_flags_40956 "Momentenueberwachung (EGAS L2) monitor config/enable flag block adjacent to the torque_monitor_permissible_dev_40940 deviation curves. 32x u8 byte-pair flags (0x01/0x00 pattern). STAGE2 zeros the first 16 bytes (disables monitor sub-conditions); Stage1 stock. FR family: Momentenueberwachung config (token not pinned). Confidence LOW."
+    /begin CHARACTERISTIC load_diag_debounce_40956 "Air-path diagnoses 415-439: 24x u8 debounce increment (0 = diagnosis off), followed from 0x4096e by 24x u8 debounce limit. Per-fault list in tune_diff_analysis.md."
       VAL_BLK 0x80040956 RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 32
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC component_monitor_thresh_4119e "Per-bank component/thermal monitor threshold block (EGTR/BTS family; tune_diff consumer FUN_801564d0). 16x u16. S1=S2 nudge a few cells +~3% (20210->20850, 17826->18770) so the monitor trips later. map-call did not resolve into the block; raw scaling. Confidence LOW."
+    /begin CHARACTERISTIC exhaust_temp_thresholds_4119e "Exhaust temperature thresholds, 1/16 K. 0x4119e 990 degC (801564d0), 0x411ac/0x411bc 1000 (800e5f8c), 0x411b0/b2 841 (80158f3e). Other cells of the block are unrelated."
       VAL_BLK 0x8004119e RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 16
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC rev_limiter_curve_bank_4449e "N_MAX rev-limiter curve/param bank preceding the two named Max_RPM_for_* curves. Consumer VERIFIED FUN_8017a1e0 (same rev-limiter fn), with embedded INDEX_INCR axes at 0x444a6/0x444ce and several data curves (map_consumers.csv). 58x u16 spanning 0x4449e..0x44512. S1&S2 raise the limiter cells (e.g. 53713->59367) in lockstep with the 7200->7392 rpm bump. Raw internal encoding (offset-binary-ish); axes not split out. Confidence MED (consumer verified)."
+    /begin CHARACTERISTIC n_max_per_gear_4449e "Rev limit tables read by 8017a1e0, u8, 32 rpm: per gear at 0x4449e, 0x444a6, 0x444c6, 0x444ce; 0x444ee and 0x444f3 are 5- and 8-point tables for special conditions."
       VAL_BLK 0x8004449e RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 58
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC thermal_prot_tq_limiter_params_449fc "Per-bank thermal-protection torque-limiter parameter block (tune_diff consumer FUN_8018e814). 18x u16. S1&S2 raise a couple of cells ~+2% (18370->18770; S2 also 18370->19170) => protection engages later. map-call unresolved into block; raw scaling. Confidence LOW."
+    /begin CHARACTERISTIC exhaust_temp_thresholds_449fc "Exhaust temperature thresholds, 1/16 K. 0x449fc and 0x44a08 875 degC (8018e814), 0x44a18-0x44a1e 950 and 970 (8017d50c). Other cells of the block are unrelated."
       VAL_BLK 0x800449fc RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 18
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC torque_correction_struct_48c18 "IP_EFF_TQI_COR_CUS / EFF_* efficiency<->torque-correction structure (tune_diff consumer FUN_800faef8). 122x u16; leading cells form a monotone fill curve (0,592,1647,3747,...). S1=S2 lift the corner/high end (31665->33437, 26228->28915) => corner torque-fill raised. map-call unresolved into block; raw scaling. Confidence LOW (FR family EFF_/TQI_COR)."
+    /begin CHARACTERISTIC supercharger_flow_48bec_part "Part of the 12x12 map 0x80048bec: supercharger flow over pressure ratio (axis 0x465c8, 1/4096) and blower speed (axis 0x464b0, 0-18000 rpm). Read by 800faef8 and 800bc788."
       VAL_BLK 0x80048c18 RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 122
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC charge_torque_ref_curve_48dde "1-D charge<->torque reference curve vs N. Consumer VERIFIED FUN_8014fe88 (kl_interp over 0x48ddc, map_consumers.csv); companion to the ip_tqi_ref torque model. 11x u16. S1&S2 raise the whole curve (42463->45105 ...), Stage1 higher than Stage2 at the top. Raw. Confidence MED (consumer)."
+    /begin CHARACTERISTIC load_max_48dde "Curve 0x80048ddc without its first value: maximum load over rpm (axis 0x463d4), 0.0211948 mg/stroke. Read by 8014fe88; limits the load setpoint in 800faef8 above 2500 rpm."
       VAL_BLK 0x80048dde RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 11
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC torque_bank_axis_48e2c "Two-plateau axis/setpoint in the EFF/torque bank. Consumers VERIFIED: 0x48e2c axis -> FUN_800faef8, 0x48e38 axis -> FUN_8013273c (kl_interp, map_consumers.csv). 12x u16 = 6x lo then 6x hi plateau (24120/36181). S1&S2 raise the lower plateau (24120->~28944). Raw. Confidence MED."
+    /begin CHARACTERISTIC map_max_48e2c "0x48e2c: maximum manifold pressure over rpm (axis 0x46400), 6x u16, 0.0829175 hPa, 2000 hPa (800faef8). 0x48e38: 6x u16, 3000 hPa, upper pressure bound for running a load diagnosis (8013273c)."
       VAL_BLK 0x80048e2c RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 12
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC torque_model_ceiling_49114 "TQI_MAX-type flat ceiling read by FUN_800faef8 (kf_interp axis, map_consumers.csv). 84x u16, all cells equal. S1=S2 raise 9175->9633 (+5.0%) => +5% torque-model ceiling. FR family TQI_MAX (p.562); token not address-pinned. Raw. Confidence MED (consumer verified)."
+    /begin CHARACTERISTIC pq_max_49114 "0x49114: maximum pressure ratio, 8 rpm (axis 0x46410) x 6 temperatures (axis 0x407ed), 1/4096 (800faef8). 0x49174: 6x6 expected pressure ratio, reference of diagnoses 431/432 (8013273c)."
       VAL_BLK 0x80049114 RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 84
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC rpm_fill_curve_4925c "rpm-indexed fill/correction curve read by FUN_8014fe88 (kl_interp axis, map_consumers.csv). 12x u16, monotone decreasing. S1=S2 raise every cell ~+30% (11819->15364) => richer high-rpm torque fill. Raw. Confidence MED (consumer verified)."
+    /begin CHARACTERISTIC load_curve_alternative_4925c "Load curve over rpm for the alternative calculation in 8014fe88. Only used if 0x80040be4 is not 0; it is 0."
       VAL_BLK 0x8004925c RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 12
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC charge_boost_gate_bank0_53235 "Per-bank charge/boost gate curve set, bank[0] (odd-aligned => u8). 75x u8. S1&S2 shift the profile up slightly (Stage2 a touch more than Stage1). Pairs with bank[1] @0x532f5 (0xC0 apart). map-call unresolved; no clean FR label. Raw. Confidence LOW."
+    /begin CHARACTERISTIC ip_iga_bas_bank0_531c0_part "Part of the base ignition map 0x800531c0, 12 loads x 16 rpm, u8, 0.375 deg - 35.625. Read by 800fe060."
       VAL_BLK 0x80053235 RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 75
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC charge_boost_gate_bank1_532f5 "Per-bank charge/boost gate curve set, bank[1] (u8), twin of bank[0] @0x53235. 75x u8. S1=S2 shift the profile up. map-call unresolved; no clean FR label. Raw. Confidence LOW."
+    /begin CHARACTERISTIC ip_iga_bas_bank1_53280_part "Part of the base ignition map 0x80053280, second bank, 12 loads x 16 rpm, u8, 0.375 deg - 35.625. Read by 800fe060."
       VAL_BLK 0x800532f5 RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 75
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC tq_upper_limit_companion_5774e "Companion clamp to tq_upper_limit_57620 (see that entry). 10x u16 = 922 stock -> 891 (S1=S2), tightening the upper torque clamp alongside 0x57620 (973->922). map-call unresolved into block; raw torque units. Confidence LOW (role via adjacency to the verified 0x57620 clamp)."
+    /begin CHARACTERISTIC lambda_sustained_57734_part "Upper part of map 0x80057734: lambda (1/1024) that applies after 200 cycles of a second condition. Read by 80164930 into d0007afe."
       VAL_BLK 0x8005774e RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 10
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC limiter_monitor_table_6567a "Structured limiter/monitor table (leading 1075,2074,579 then 0xC002 run then 6090 run). 83x u16. STAGE2 zeros the entire table (monitor/limiter neutralized); Stage1 stock. map-call unresolved; raw. Confidence LOW."
+    /begin CHARACTERISTIC fault_records_6567a "Fault records of 0x20 bytes, first word = fault code. Covers the end of 155 (U0402), 153 (U0002), 172 (U1004), 364 (P0420), 365 (P0430) and 189 (U0164). Reached through 0x8008615c + 16*id."
       VAL_BLK 0x8006567a RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 83
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC block_6d3c4_factor_cont "Continuation of the unity=1024 correction/threshold block (see block_6d3ac_consumer_unresolved) in the fuel/injection (MFF) region. Starts at 0x6d3c4, immediately after the 12-word block_6d3ac (whose last word at 0x6d3c2 also changes in the tune -- that word is covered by block_6d3ac). 64x u16 (unity=1024 run then reshaped tail). STAGE2 only reshapes head+tail (tail 1019->936); Stage1 stock. Binding unverified (same adjacency trap as 0x6d3ac). Unity=1024 scaling. Confidence LOW."
+    /begin CHARACTERISTIC egt_model_ref_lambda_6d354_part2 "Continuation of the reference lambda map 0x8006d354, see egt_model_ref_lambda_6d354_part1."
       VAL_BLK 0x8006d3c4 RL_V_UWORD 0 CM_L27 0 65535
       MATRIX_DIM 64
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC ign_charge_time_corr_74084 "Ignition / charge-time correction map, 3-column repeating structure (32128,29816,29298 triplets). 64x u16. S1=S2 add ~+2 raw to every cell (32128->32642) => uniform advance/charge-time bias. map-call unresolved; raw. Confidence LOW (ignition cluster by value pattern)."
+    /begin CHARACTERISTIC ip_iga_temperature_corr_74084 "Temperature correction of the ignition, 16 rpm (axis 0x73e74) x 6 temperatures (axis 0x44f41), u8, 0.375 deg - 48. Read by 800cb8b8."
       VAL_BLK 0x80074084 RL_V_UWORD 0 CM_IDENTITY 0 65535
       MATRIX_DIM 64
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC spark_correction_bank2_7870e "Second ignition spark-advance (IGA/Zuendwinkel) map in the bank whose first map is ip_iga_spark_correction_bank @0x7865b (explicitly named as a sibling in that entry). 142x u8, monotone (offset-binary per-bank correction). S1=S2 +1 raw across the bank => more advance. Raw; consumer binding unproven (same as the 0x7865b sibling). Confidence MED (ignition domain)."
+    /begin CHARACTERISTIC ip_iga_7861c_part2 "Second of three ignition maps, starts at 0x800786dc. See ip_iga_7861c_part1."
       VAL_BLK 0x8007870e RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 142
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC spark_correction_bank3_787c2 "Third ignition spark-advance (IGA) map, sibling of ip_iga_spark_correction_bank @0x7865b and @0x7870e. 154x u8, monotone. S1=S2 +1 raw across the bank => more advance. Raw. Confidence MED."
+    /begin CHARACTERISTIC ip_iga_7861c_part3 "Third of three ignition maps, starts at 0x8007879c. See ip_iga_7861c_part1."
       VAL_BLK 0x800787c2 RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 154
     /end CHARACTERISTIC
-    /begin CHARACTERISTIC acc_accel_profile_curve_7a38c "ACC / cruise accel-profile shaping curve (7x u8 hump: 56,69,84,88,88,69,51). Neighbours belong to the engine start/stop controller, so the ACC assignment is doubtful. S1&S2 raise the profile (S1 also extends the upper end differently than S2). map-call unresolved; raw. Confidence LOW."
+    /begin CHARACTERISTIC StartStop_curve_7a38b_part "Part of an 8-point u8 curve at 0x8007a38b over axis 0x8007a306, read by 801ea284 in the start/stop code. Meaning unknown. Not ACC."
       VAL_BLK 0x8007a38c RL_V_UBYTE 0 CM_IDENTITY 0 255
       MATRIX_DIM 7
     /end CHARACTERISTIC

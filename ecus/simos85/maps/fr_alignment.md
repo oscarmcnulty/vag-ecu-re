@@ -66,7 +66,6 @@ structure.
 
 ## Known limitations
 
-- The descriptor→FR join is not complete. Where `tune_diff_analysis.md` marks a row ★ or low ★★, the FR
-  entry is a **family**, not a name-matched address.
+- The descriptor→FR join is not complete. The FR gives names and units but no addresses.
 - `Simos8.5.pdf` must be staged locally to re-index (`core/pdf/fr_index.py`); `files.s4wiki.com` is
   egress-blocked in the sandbox.

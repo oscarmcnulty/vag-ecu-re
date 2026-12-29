@@ -273,3 +273,6 @@ address,name,type,comment,source
 0x00405f7c,epb01_rx_shadow,LABEL,"Receive shadow holding EPB_01 (0x104), frame byte 0 at +0x13; unpacked to 0x405e76..7f.",re-trace
 0x00407580,tsk02_brake_state,LABEL,State struct of the TSK_02 requester 0x44ae4.,re-trace
 0x004077a6,epb01_hold_request,LABEL,Standstill-hold request raised by 0x5d0f8 when entering state 0x1000.,re-trace
+0x0007ba80,tsk02_status_low_speed_monitor,FUNCTION,"Reports event 0x241 when TSK_Status_GRA_ACC == 1 for 15 cycles at mean wheel speed <= 0xA1 (10 km/h). See docs/decel_paths.md.",re-trace
+0x00407271,tsk02_status_acc_active,LABEL,"1 when TSK_02 TSK_Status_GRA_ACC (0x405e70) == 1, written by 0x525c.",re-trace
+0x00409284,tsk02_low_speed_counter,LABEL,Counter of 0x7ba80; limit 15.,re-trace

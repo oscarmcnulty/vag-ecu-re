@@ -87,7 +87,7 @@ The ESP sends no refusal. The engine compares its own request with four ESP_05 b
 | `ECD_nicht_verfuegbar` = 1 | always | stock: standby, no fault. With `0xEB`: ignored by the state machine |
 | `ESP_Verz_TSK_aktiv` = 0 while the engine asks | whenever a brake request exists | diagnosis 278 after 30 cycles, 0.6 s: status 3, latched |
 | `ESP_Konsistenz_TSK` = 1 | not caused by speed: TSK_02 reception error, or a request beyond -3.5 m/s² | diagnosis 279 after 5 cycles, 0.1 s: status 3, latched |
-| `ECD_Fehler` = 1 | not caused by TSK_02: an emergency request missed its target | diagnosis 279, as above |
+| `ECD_Fehler` = 1 | an emergency request missed its target, or ACC active at 10 km/h or less for 15 cycles | diagnosis 279, as above |
 | car accelerates 1.5 m/s² above the setpoint | possible downhill or with wrong torque | diagnosis 290 / 291 after 125 cycles, 2.5 s |
 
 Emulated for the first four rows. In the stock car the first row acts within two cycles and removes the request, so 278 is
@@ -108,7 +108,12 @@ active with a positive request until the reported speed is non-zero.
 
 ## Enabling acceleration below 15 km/h by calibration
 
-It is possible in the engine with one byte. Emulated, not yet tried on the car.
+One byte makes the engine accept it, confirmed on the car: with edit A the engine went active at 3.9 km/h and
+raised its torque request from 64 to 131 Nm. **The ESP does not accept it below about 10 km/h.** It reports a fault after the engine
+has sent `TSK_Status_GRA_ACC_01` = 1 for 15 cycles at 10 km/h or less (`0x7ba80`,
+`../../esp8/8R0907379BG/docs/decel_paths.md` §3). On the car `ECD_Fehler` came 0.36 s after the status, diagnosis 279
+latched ACC 0.14 s later, and ACC stayed off until the next ignition cycle. So with A alone the usable gain is
+10-15 km/h, which has not been driven yet; below that the engine must stay in standby.
 
 | | edit | how braking below 15 km/h must be commanded |
 |---|---|---|
@@ -151,8 +156,7 @@ Block CRC (`../analysis/RE_findings_checksum.md`) to be stored at `0x80040304` a
 
 ## Open
 
-- The ESP's reaction to an engine that reports ACC active below 15 km/h. Its TSK_02 handler ignores a brake
-  request there without a fault (`../../esp8/8R0907379BG/docs/decel_paths.md` §3).
+- The ESP's reaction to an engine that reports ACC active between 10 and 15 km/h. No check is known there.
 - Torque build-up when changing from standby to active below 15 km/h.
 - Requests from the transmission, the driver and other torque functions are seeded as inactive.
 

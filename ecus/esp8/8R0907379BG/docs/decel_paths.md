@@ -82,7 +82,14 @@ The frame is built at `0x201e`-`0x24e2` (task `0x1f12`, checksum `0x5f3be`). It 
 | byte 3 bit 5 `ESP_Konsistenz_TSK` | OR of events `0x160`-`0x164` and `0x1a7` | TSK_02 was received wrongly, or it asked for more than -3.5 m/s². Speed plays no part |
 | byte 4 bit 0 `ECD_Fehler` | event `0x165` XOR `0x166`, or `0x4059e0` = 1 | an emergency requester (arbiter id 0x17 or 0x18) wins but the car decelerates too little for 25 or 50 cycles |
 
-A refusal below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
+**ACC active at walking speed is a fault** [static, car]. `0x7ba80` (called by `0xa24f4`) looks at `TSK_Status_GRA_ACC_01` == 1
+(`0x405e70` -> `0x407271`). While it is set and the mean wheel speed `0x4066e0` is at most `0xA1` (10.06 km/h), or one of the flags
+`0x404514`/`0x404516` is set, the counter `0x409284` runs. At 15 it reports event `0x241`. On the car, with an engine calibrated to
+stay active, the status was sent from 3.9 km/h and `ECD_Fehler`, `ESP_KD_Fehler` and `ESP_Systemstatus` came 0.36 s later, without any
+brake request on TSK_02 or EPB_01. `ECD_Fehler` and `ESP_Systemstatus` were 0 again after an ignition cycle, `ESP_KD_Fehler` was not. How event `0x241`
+reaches `ECD_Fehler`, what the two flags are and the cycle time are not traced.
+
+A refused brake request below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
 engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
 
 ## 4. Response to EPB_01 while moving [car]

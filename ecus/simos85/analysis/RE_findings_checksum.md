@@ -28,7 +28,7 @@ XOR. Routine `80030f58`, table `0x800311b0`, both in CBOOT. All three stored val
 **not** the zlib CRC-32.
 
 **A calibration edit inside the covered range needs a new CRC at `0x80040304`.** `flash/prep_cal.py`
-computes it. The CRC also supplies the Mode 09 CVN (`mode09_calid_cvn.md`). The three WinOLS exports were
+computes it. The Mode 09 CVN is a different CRC over all three blocks (`mode09_calid_cvn.md`). The three WinOLS exports were
 saved without checksum correction, so the tuned files still carry the stock value.
 
 ## Block trailer (RSA)

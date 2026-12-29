@@ -57,10 +57,20 @@ component bit (`0x2d` → the single combined word `DAT_d00069c8`). The values a
 `FUN_801ba2e4` copies them through `80022e50` from the CBOOT result array at `0xC03FC1F8`.
 
 The CRC runs in the background in CBOOT: `800297ea` → `80030f58`. It is polynomial `0x04C11DB7`, initial
-value 0, not reflected, no final XOR — **not** the zlib CRC-32. Stored references and covered ranges are in
-`RE_findings_checksum.md`; the CAL reference is `0xA92A60BC` at `0x80040304`.
+value 0, not reflected, no final XOR — **not** the zlib CRC-32.
 
-`FUN_801ba49c` compares the computed value with the stored reference. On a mismatch it sets `d000b46d` and
+**The CVN is one CRC over CBOOT, ASW and CAL together**, not the CAL block CRC. `0x8008deec` = 0x100 selects
+component 8 of the CBOOT table at `0x8003067c` (28-byte records), whose descriptor at `0x80020900` lists:
+`0x80020000–0x80020300`, `0x80020900–0x80033BFF`, `0x80080000–0x800802FF`, `0x80080800–0x801EBBFF`,
+`0xA0040700–0xA007E6FF` (inclusive). It has no stored reference.
+
+| image | CVN |
+|---|---|
+| original (0007) | `E0BA67D7`, equal to the value PCMflash reads from the car |
+| original + ACC edit A | `14C33972` |
+| Stage1 / Stage2 as exported | `448DEB11` / `ED09C7E9` |
+
+`FUN_801ba49c` compares the separate block CRCs with their stored references (`RE_findings_checksum.md`). On a mismatch it sets `d000b46d` and
 the CVN is withheld.
 
 A calibration change therefore changes the CVN if the stored reference is updated, and withholds it if it is

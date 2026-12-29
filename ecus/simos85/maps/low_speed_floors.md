@@ -113,7 +113,7 @@ raised its torque request from 64 to 131 Nm. **The ESP does not accept it below 
 has sent `TSK_Status_GRA_ACC_01` = 1 for 15 cycles at 10 km/h or less (`0x7ba80`,
 `../../esp8/8R0907379BG/docs/decel_paths.md` §3). On the car `ECD_Fehler` came 0.36 s after the status, diagnosis 279
 latched ACC 0.14 s later, and ACC stayed off until the next ignition cycle. So with A alone the usable gain is
-10-15 km/h, which has not been driven yet; below that the engine must stay in standby.
+10-15 km/h, which has not been driven yet; below that the engine must stay in standby, or edit C must hide the status from the ESP.
 
 | | edit | how braking below 15 km/h must be commanded |
 |---|---|---|
@@ -141,6 +141,25 @@ normal. The threshold between 17 and 50 km/h shifts by at most 5 counts. EPB_01 
 The curve does not end a request that is already active: `d0001181` holds it while
 `ESP_Status_Bremsdruck = 1`, and EPB_01 braking keeps that set. Braking through 15 km/h therefore still
 faults. 8 cycles (160 ms) of `ACC_Status_ACC` = 2 clear the hold.
+
+**C: A plus hiding the ACC status from the ESP below 15 km/h.** No calibration value does this: every state that
+delivers ACC torque sends status 1, and state 2 ramps the torque to 0. It is a code change in the TSK_02 packer
+`80137a00`. The 44 bytes at `0x80137b9a` that build byte 6 of the frame contain redundant stores; rewritten, they
+leave room for the condition, so no free flash and no hook are needed:
+
+- `a5a2` (ECD unavailable, debounced) = 1 and status not 3: `TSK_Status_GRA_ACC_01` = 0 and
+  `TSK_Zwangszusch_ESP` = 0, as the stock engine sends in standby. The brake fields are not touched.
+- otherwise the frame is unchanged.
+
+```
+0x80137b9a: d902626214207609082f8f3f0011df31050016fc2cf2820986588669867aa698a6a802802860000000000000
+```
+
+TSK_04 is built by `80137d0c` and still carries the real status, which is what openpilot and its panda safety code read.
+Emulated against the stock packer (`../ghidra_scripts/EmuTsk02StatusPatch.java`): 1500 cases, no deviation, checksum
+right, not slower. The internal checks (diagnoses 278, 279) do not read the frame and work as before. CRCs on the
+original image: CAL `5D533E19`, ASW `C0787984` at `0x80080304`. Not yet flashed. Not known: whether an edited ASW is accepted
+(the edited CAL was, with PCMflash), and whether the ESP has another check that notices ACC torque without a status.
 
 Clearing bit `0x04` of `0x80043295` would also avoid the fault, but removes the detection of an ESP that does
 not brake when asked at every speed. ACC_01 = 0 while EPB_01 brakes is no substitute either: the engine

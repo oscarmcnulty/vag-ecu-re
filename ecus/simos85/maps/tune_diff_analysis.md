@@ -89,6 +89,16 @@ Angles 0.375° per count, offset −35.625° (absolute) or −48° (corrections)
 | `0x7861c`, `0x786dc`, `0x7879c`, 16 rpm × 12 loads | second set of ignition maps, interpolated by an operating-mode value | `8011d2b4` | +0.4° from about 1500 rpm, +1.5° at high load, single cells up to +3°; both |
 | `0x74084` 16 rpm × 6 temperatures | temperature correction of the ignition | `800cb8b8` | +0.75° in every cell; both |
 
+The load axis of the two base maps (`0x528c0`) ends at 700 mg/stroke, so above that the base timing no longer
+retards with load. Both files add timing there while also raising the load.
+
+## Which limit holds the stock car
+
+Estimate from the maps, no full-throttle log yet. The torque ceiling, not the load limit: 330 Nm at 6000 rpm is 207 kW, and
+`ip_tqi_ref` (load axis `0x56dd0`, to 1250 mg/stroke) gives about 535 Nm indicated at the 907 mg/stroke allowed there. Raising
+the ceiling `0x560f4` alone therefore adds torque until the stock load limit or the 2000 hPa pressure limit takes over.
+Stage 1's 600 Nm ceiling is above what its own load limit allows, so load and pressure are its real limits.
+
 ## Rev and speed limits
 
 | address | object | read by | change |

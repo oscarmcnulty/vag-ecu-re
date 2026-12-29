@@ -68,7 +68,12 @@ component 8 of the CBOOT table at `0x8003067c` (28-byte records), whose descript
 |---|---|
 | original (0007) | `E0BA67D7`, equal to the value PCMflash reads from the car |
 | original + ACC edit A | `14C33972` |
+| the same file after PCMflash 1.2.0 (module 57) wrote it | `5DBE63C3`, read from the car |
 | Stage1 / Stage2 as exported | `448DEB11` / `ED09C7E9` |
+
+PCMflash erased and wrote four areas, not only CAL, and the result differs from the file inside the CVN range. No
+single-byte change explains the difference, so what the tool alters is not known. The CVN therefore does not
+confirm the edit after a PCMflash write.
 
 `FUN_801ba49c` compares the separate block CRCs with their stored references (`RE_findings_checksum.md`). On a mismatch it sets `d000b46d` and
 the CVN is withheld.

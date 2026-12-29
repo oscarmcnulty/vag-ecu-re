@@ -73,9 +73,10 @@ component 8 of the CBOOT table at `0x8003067c` (28-byte records), whose descript
 | the same file after PCMflash wrote it | `D685D625`, read from the car |
 | Stage1 / Stage2 as exported | `448DEB11` / `ED09C7E9` |
 
-PCMflash erased and wrote four areas, not only CAL, and the result differs from the file inside the CVN range. No
-single-byte change explains the difference, so what the tool alters is not known. The CVN therefore does not
-confirm the edit after a PCMflash write.
+PCMflash erases and writes four areas, not only CAL, and changes something inside the CVN range. For both files the computed
+CVN XOR the value read is `497D5AB1`. The CRC is linear (initial value 0), so the tool changes the same bits each time and the
+rest of the file is written as given. **After a PCMflash write the CVN to expect is the computed one XOR `497D5AB1`.** Which
+bits it changes is not known; no single-byte change gives this difference.
 
 `FUN_801ba49c` compares the separate block CRCs with their stored references (`RE_findings_checksum.md`). On a mismatch it sets `d000b46d` and
 the CVN is withheld.
@@ -87,7 +88,3 @@ not. Either way the change is visible to an inspection that compares CALID and C
 Mode 09 `FUN_801ba514`; InfoType table `0x8008DEF0`; CALID `FUN_801ba6b4` → `FUN_801bd36c`, mask
 `0x8008ded4` = 0x2d; CVN `FUN_801ba764` → `FUN_801ba2e4` → `80022e50`; CRC `800297ea` → `80030f58` (table
 `0x800311b0`); comparison `FUN_801ba49c`; CAN configuration `0x80082a70`, `0x8002fe24`.
-
-**PCMflash adds a constant difference.** Computed XOR read is `497D5AB1` for both files. The CRC is linear (initial value 0), so
-PCMflash changes the same bits each time and the rest of the file is written as given. The expected CVN on the car after a
-PCMflash write is therefore the computed one XOR `497D5AB1`. Which bits it changes is not known.

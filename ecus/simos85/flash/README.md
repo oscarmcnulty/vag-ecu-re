@@ -42,5 +42,5 @@ python3 sa2.py DEADBEEF
 Transports: `--transport isotp` (SocketCAN + `can-isotp`) or `--transport panda`
 (comma panda). Both are thin `Transport` shims; wire in your own if needed.
 
-Open before use on a car: the payload encoding above, whether CBOOT accepts an edited CAL block with an
+Open before use on a car: the payload encoding above, the SBOOT check of an edited CAL block with an
 unchanged trailer (`../analysis/RE_findings_checksum.md`), and the limit of the erase counter.

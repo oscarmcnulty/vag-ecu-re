@@ -37,8 +37,14 @@ Each block ends with `{u32 0x20, 128 bytes}`, the size of an RSA-1024 signature:
 `0x1FFC00`, CBOOT at `0x33C00` and a second one at `0x33D00`. The FR (pp. 2686–2689) describes RSA-1024
 signatures with exponent 0x10001 and key 0x73 for SW components.
 
-**Open:** where CBOOT checks these trailers, and whether an edited CAL with a stale trailer is accepted.
-This has to be settled before flashing an edited calibration.
+CBOOT hands a per-block check to SBOOT. `800294c0` calls the SBOOT entry at `0x8001401c` with an index from
+the table at `0x800303f8` (CAL 0, ASW 1, CBOOT 2, block bit 0x10 4); `800295ce` polls `0x80014020`, and the
+block counts as passed only if the result is 1. This is skipped when `8002cd0e` returns 1. The CRC-32 check
+(`80022eba`) is separate.
+
+SBOOT is not in the image, so what it checks is not visible. By its position it is most likely the RSA
+trailer. **Assume a normal UDS download of an edited CAL with the stock trailer is rejected**, which would
+leave the ECU in CBOOT until a valid CAL is written. How PCMflash handles this is not known.
 
 ## Start condition
 

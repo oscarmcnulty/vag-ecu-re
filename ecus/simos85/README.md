@@ -57,8 +57,8 @@ Decompiles (`decompiles_r/` and friends) are **generated, gitignored** — regen
 ## Integrity
 
 Every block stores a CRC-32 over itself (polynomial 0x04C11DB7, initial value 0, not reflected; for CAL at
-`0x80040304`) and ends with an RSA-1024-sized trailer. An edited calibration needs a new CRC. Whether CBOOT
-also checks the CAL trailer is open. Details: `analysis/RE_findings_checksum.md`.
+`0x80040304`) and ends with an RSA-1024-sized trailer. An edited calibration needs a new CRC. CBOOT
+also has SBOOT check each block, most likely the trailer. Details: `analysis/RE_findings_checksum.md`.
 
 The flash cannot be read over OBD: neither the application nor CBOOT has a memory-read service, and no
 CCP/XCP handler was found (`analysis/obd_read_feasibility.md`).
@@ -151,7 +151,7 @@ Canonical version-controlled inputs (RE metadata, not firmware code):
 
 ## Open items
 
-- Whether CBOOT accepts an edited CAL block with an unchanged trailer, and the limit of its erase counter
+- What SBOOT checks when CBOOT hands it a block (`0x8001401c`), and the limit of the erase counter
   (`analysis/flash_protocol.md`).
 - `flash/flash_simos85.py` uses a payload encoding that CBOOT rejects.
 - How the ESP reacts when the engine keeps ACC active below 15 km/h (`maps/low_speed_floors.md`).

@@ -158,8 +158,8 @@ leave room for the condition, so no free flash and no hook are needed:
 TSK_04 is built by `80137d0c` and still carries the real status, which is what openpilot and its panda safety code read.
 Emulated against the stock packer (`../ghidra_scripts/EmuTsk02StatusPatch.java`): 1500 cases, no deviation, checksum
 right, not slower. The internal checks (diagnoses 278, 279) do not read the frame and work as before. CRCs on the
-original image: CAL `5D533E19`, ASW `C0787984` at `0x80080304`. Not yet flashed. Not known: whether an edited ASW is accepted
-(the edited CAL was, with PCMflash), and whether the ESP has another check that notices ACC torque without a status.
+original image: CAL `5D533E19`, ASW `C0787984` at `0x80080304`. Written to the car with
+PCMflash; the CVN confirms it (`../analysis/mode09_calid_cvn.md`). Not yet driven. Not known: whether the ESP has another check that notices ACC torque without a status.
 
 Clearing bit `0x04` of `0x80043295` would also avoid the fault, but removes the detection of an ESP that does
 not brake when asked at every speed. ACC_01 = 0 while EPB_01 brakes is no substitute either: the engine

@@ -111,7 +111,28 @@ def evaluate(R):
     return R, car, firm
 
 
+def contributions(R, firm, g=.75):
+    """dip or no dip: level the car needs before the switch against the first level of EPB_01; then the braking error with one mechanism removed after the other"""
+    B = [min(np.arange(-.4, .41, .05), key=lambda b: ((replay(e, g, b, "firmware") - e["a"])[:e["k"]] ** 2).sum()) for e in R]; X = []
+    for e, b in zip(R, B):
+        k = e["k"]; q = e["rq"][k - 1]
+        if q > -.9: continue
+        m = Loop(e["a"][0]); n = lambda x: None if np.isnan(x) else float(x)
+        for j in range(k + 1): m.step(n(e["rq"][j]), n(e["er"][j]), e["coast"][j] + b, g)
+        a = e["a"][k - 10:k].mean(); X.append((e["t"], q, a, (e["coast"][k - 10:k].mean() + b - a) / g, (m.ff + m.p) / K, -change(e["ax"], k)))
+    X = np.array(X); d = X[:, 3] - X[:, 4]
+    print(f"requests below -0.9: first EPB_01 level below the needed one in {(d > 0).sum()} stops, change of the car {X[d > 0, 5].mean():+.2f}; above it in {(d <= 0).sum()}, change {X[d <= 0, 5].mean():+.2f}; correlation {np.corrcoef(d, X[:, 5])[0, 1]:+.2f}")
+    for x, y in zip(X, d): print("   %6.1f s  request %+.2f, car before %+.2f, needed level %.2f, first level %.2f, difference %+.2f, change of the car %+.2f" % (*x[:5], y, x[5]))
+    tgt = lambda e: np.where(np.isnan(e["er"]), e["rq"], np.fmin(e["er"], np.nan_to_num(e["rq"])))
+    print("braking error (actual - requested, + = too little): first 1 s of TSK_02, rest of TSK_02, 0-0.5 s and 0.5-1 s after the switch")
+    for nm, I in (("firm", np.where(firm)[0]), ("gentle", np.where(~firm)[0])):
+        for lab, Y in (("car", [e["a"] for e in R]), ("model", [replay(e, g, b, "firmware") for e, b in zip(R, B)]), ("model without reset", [replay(e, g, b, "carry_over") for e, b in zip(R, B)]),
+                       ("  and brakes as strong as assumed", [replay(e, 1., b, "carry_over") for e, b in zip(R, B)])):
+            w = lambda i, a, b: np.nanmean((Y[i] - tgt(R[i]))[a:b]) if b - a > 9 else np.nan
+            print(f"  {nm:7s}{lab:34s}" + " ".join(f"{np.nanmean([w(i, a, b) for i in I for a, b in [(0, 50), (50, R[i]['k']), (R[i]['k'], R[i]['k'] + 25), (R[i]['k'] + 25, R[i]['k'] + 50)][c:c + 1]]):+.2f}" for c in range(4)))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1: evaluate(logs(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../simos85/model")))
+    if len(sys.argv) > 1: R, _, firm = evaluate(logs(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../simos85/model"))); contributions(R, firm)
     else:
         for a in ((1., 0), (.6, 0), (.6, 1)): show(*a)

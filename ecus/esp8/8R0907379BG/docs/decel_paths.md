@@ -174,8 +174,24 @@ there is just as uncertain: an error of +-0.05 m/s² in the logged acceleration 
 part of EPB_01 anchors it. A strength taken from the TSK_02 phase comes out too low (0.55), and the model then predicts too large a drop and too slow a recovery. Direct EPB_01 starts in the same route give 0.71
 (median of 5, 0.34-1.09).
 
-**Not explained:** in the 6 firm stops of route 000003f8 the car brakes 0.17 +- 0.09 m/s² more than the model (at strength 0.70) 0.5-0.9 s after the switch; at 0.1-0.4 s there is no difference. Part of it is the
-coasting model, which expects the drag to weaken when the converter opens or the gearbox shifts 3-2 (0.66-0.84 s after the switch); while braking the car shows only about 0.4 of that change.
+**Dip or no dip** [code, car]. EPB_01 always jumps to its own first level (direct part + proportional part, about 0.9-1.1 x the request). The braking drops only if the car needed more than that, and grows if it needed less. Of 13
+handovers with more than 0.9 m/s² requested, 8 needed more (car: 0.26 m/s² less braking after 0.1-0.4 s) and 5 needed less (0.13 more); correlation 0.67, chance 0.008. The stops at 180 and 606 s of route 000003f8 belong to
+the second group. TSK_02 was 0.33 and 0.38 m/s² short of the request there, because it only integrates and conditions had just changed: at 180 s the engine drag fell by 0.3 m/s² in the last 1.2 s, at 606 s the request rose from
+-0.98 to -1.30 in 0.7 s.
+
+**Braking error and its parts** (m/s², actual minus requested, + = too little; `brake_loop_model.py`, one mechanism removed after the other)
+
+| | firm: first 1 s of TSK_02 | rest of TSK_02 | 0-0.5 s after the switch | 0.5-1 s | gentle: same four |
+|---|---|---|---|---|---|
+| car | +0.38 | +0.20 | +0.39 | +0.35 | +0.20 / -0.01 / +0.03 / +0.07 |
+| model | +0.30 | +0.10 | +0.26 | +0.29 | +0.14 / +0.05 / +0.04 / +0.06 |
+| model without the integrator reset | +0.32 | +0.11 | +0.07 | +0.11 | +0.16 / +0.06 / +0.07 / +0.10 |
+| and brakes as strong as assumed | +0.23 | +0.07 | +0.04 | +0.09 | +0.12 / +0.04 / +0.06 / +0.08 |
+
+The reset costs a firm stop 0.18-0.19 m/s² in the first second, only because the brakes are weaker than assumed: with full strength the reset alone gives -0.02 / +0.05. The pump standstill is part of this (0.03 / 0.08).
+
+**Not explained:** 0.06-0.13 m/s² of the mean error in firm stops; single stops deviate by 0.20-0.24 m/s² rms. Part of it is the coasting model, which expects the drag to weaken when the converter opens or the gearbox
+shifts 3-2 (0.66-0.84 s after the switch); while braking the car shows only about 0.4 of that change.
 
 Ruled out as cause of the recovery:
 

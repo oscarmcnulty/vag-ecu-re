@@ -92,6 +92,11 @@ reaches `ECD_Fehler`, what the two flags are and the cycle time are not traced.
 A refused brake request below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
 engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
 
+**EPB_01 starting while TSK_02 brakes gives a dip** [car, route 000003f8]. The relay starts EPB_01 at 20 km/h. With about -1.5 to -2.1 m/s²
+requested, the deceleration falls within 0.3 s (1.84 -> 1.22, 2.25 -> 1.38, 1.56 -> 1.31 m/s² on the ESP sensor) and needs 0.7-1.0 s
+to recover, although both requests stay equal. The converter opens and the 3-2 shift starts only 0.7-0.9 s after EPB_01,
+so they do not start it. With weak requests (above -1.2) no clear dip is seen. The cause in the arbiter is not traced.
+
 ## 4. Response to EPB_01 while moving [car]
 Fit over 66 windows, 216 s, 8 routes, 4-15 km/h, no pedals:
 

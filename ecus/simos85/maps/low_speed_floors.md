@@ -159,7 +159,9 @@ TSK_04 is built by `80137d0c` and still carries the real status, which is what o
 Emulated against the stock packer (`../ghidra_scripts/EmuTsk02StatusPatch.java`): 1500 cases, no deviation, checksum
 right, not slower. The internal checks (diagnoses 278, 279) do not read the frame and work as before. CRCs on the
 original image: CAL `5D533E19`, ASW `C0787984` at `0x80080304`. Written to the car with
-PCMflash; the CVN confirms it (`../analysis/mode09_calid_cvn.md`). Not yet driven. Not known: whether the ESP has another check that notices ACC torque without a status.
+PCMflash; the CVN confirms it (`../analysis/mode09_calid_cvn.md`). Driven for 11.7 min (route 000003f8): ACC active for 31 s
+below 10 km/h with status 0 on TSK_02 throughout, no ESP or engine fault. In 54 s of acceleration below 15 km/h the car followed the request
+with 0.85 s lag, 0.31 m/s² rms and about half the requested variation. Not known: whether the ESP has another check that notices ACC torque without a status.
 
 Clearing bit `0x04` of `0x80043295` would also avoid the fault, but removes the detection of an ESP that does
 not brake when asked at every speed. ACC_01 = 0 while EPB_01 brakes is no substitute either: the engine

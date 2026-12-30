@@ -179,7 +179,9 @@ the model stays 0.25-0.3 weaker. All six are from route 000003f8, so the length 
 |---|---|
 | engine inertia | 0.27 kg m², fitted on driving without brakes; its effect here is only 0.04 m/s² |
 | speed, or a different brake strength per request | no better fit over 46 braking phases |
-| converter opening 0.7-0.8 s after the switch | while braking the car decelerates 0.27 +- 0.03 m/s² more than the coasting model says once it opens (21 openings away from handovers; without brakes the model is right). Real, but too late to explain the first half second |
+| converter opening (`GE_Status_Kupplung` in Getriebe_01: 0 open, 1 regulated, 2 closed) | no. The status changes to 0 at 0.66-0.84 s and engine and turbine speed separate only at 0.74-1.26 s (long stops); the braking starts to return at 0.2-0.4 s. Over 34 openings while braking the deceleration grows by only 0.05 m/s². (The coasting model wrongly expects it to weaken by 0.27 +- 0.03, 21 openings away from handovers.) |
+| converter regulated instead of closed | closed at the switch in all 4 short stops, regulated in 5 of the 6 long ones, but the brakes are equally strong in both states before the switch (median 0.54 and 0.51 of the assumed) |
+| 4-3 downshift ending at the switch | within 0.4 s of it in 3 of the 6 long stops. Alone it does nothing: 0.04 m/s² or less over 17 shift ends while braking without a handover |
 | the ESP compensates engine torque | not found: none of 190 inputs that the emulation leaves at 0, changed one at a time, alters the controller output, except the hold timer, which ends the request |
 
 More overlap alone does not help: the requests are never added, the stronger one wins. The speed does not matter either: the handover is identical from 16 to 40 km/h [emu]. The pump stops and the circuits go from

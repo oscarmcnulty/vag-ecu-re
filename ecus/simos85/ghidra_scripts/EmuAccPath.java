@@ -40,7 +40,7 @@ public class EmuAccPath extends GhidraScript {
     Object[] c=ops.get(pc); if(c!=null) return c; c=NONE;
     ghidra.program.model.listing.Instruction in=getInstructionAt(A(pc));
     if(in!=null){ String m=in.getMnemonicString();
-      if(m.equals("subx")) c=new Object[]{m};
+      if(m.equals("subx")){ int n=in.getNumOperands(); c=new Object[]{m,in.getOpObjects(0)[0],in.getOpObjects(n-2)[0],in.getOpObjects(n-1)[0],(long)in.getLength()}; }
       else if(m.matches("(mul|madd|msub)(\\.u)?")&&in.getOpObjects(0)[0].toString().startsWith("e")){ int n=in.getNumOperands();
         c=new Object[]{m,in.getOpObjects(0)[0],in.getOpObjects(n-2)[0],in.getOpObjects(n-1)[0],(long)in.getLength(),n==4?in.getOpObjects(1)[0]:null}; }
       else if(m.matches("(adds|subs|rsubs)(\\.u)?")){ int n=in.getNumOperands(); c=new Object[]{m,in.getOpObjects(0)[0],in.getOpObjects(n-2)[0],in.getOpObjects(n-1)[0],(long)in.getLength()}; }
@@ -51,7 +51,8 @@ public class EmuAccPath extends GhidraScript {
   long val(Object o,boolean u) throws Exception { long v= o instanceof ghidra.program.model.lang.Register r ? emu.readRegister(r).longValue() : ((ghidra.program.model.scalar.Scalar)o).getSignedValue(); return u? v&0xffffffffL : (int)v; }
   boolean stepFixed(long pc) throws Exception {
     Object[] o=decode(pc); if(o==NONE) return emu.step(monitor);
-    if(o.length==1){ boolean ok=emu.step(monitor); emu.writeRegister("PSW",(emu.readRegister("PSW").longValue()^0x80000000L)&0xffffffffL); return ok; }
+    if(o.length==5&&o[0].equals("subx")){ long psw=emu.readRegister("PSW").longValue(), q=(val(o[2],false)&0xffffffffL)+(~val(o[3],false)&0xffffffffL)+1;
+      emu.writeRegister((ghidra.program.model.lang.Register)o[1],q&0xffffffffL); emu.writeRegister("PSW",(psw&0x7fffffffL)|(((q>>>32)&1)<<31)); emu.writeRegister("pc",pc+(Long)o[4]); return true; }
     String m=(String)o[0]; boolean u=m.endsWith(".u"); long x=val(o[2],u),y=val(o[3],u);
     ghidra.program.model.lang.Register dst=(ghidra.program.model.lang.Register)o[1];
     if(o.length==6){ // 32x32->64 multiply / multiply-accumulate
@@ -72,9 +73,8 @@ public class EmuAccPath extends GhidraScript {
     emu.writeRegister("FCX",enc(csa)); emu.writeRegister("LCX",enc(csa+(n-2)*0x40)); emu.writeRegister("PCXI",0L);
     emu.writeRegister("a0",0xd0008000L); emu.writeRegister("a1",0x80048000L); emu.writeRegister("a8",0x80088800L);
     emu.writeRegister("a10",0xc03fc100L); emu.writeRegister("a11",SENT); emu.writeRegister("pc",entry);
-    for(int i=0;i<400000;i++){ long pc=emu.readRegister("pc").longValue(); if(pc==SENT) return;
-      if(pc<0x80020000L||pc>=0x80200000L){ fault=String.format("left %x@%x",entry,pc); return; }
-      if(!stepFixed(pc)){ fault=String.format("fault %x@%x %s",entry,pc,emu.getLastError()); return; } }
+    for(int i=0;i<400000;i++){ emu.run(monitor); long pc=emu.readRegister("pc").longValue()&0xffffffffL; if(pc==SENT) return;
+      if(decode(pc)==NONE||!stepFixed(pc)){ fault=String.format("stopped %x@%x %s",entry,pc,emu.getLastError()); return; } }
     fault=String.format("budget %x",entry);
   }
   void inputs(double kmh,int status,double accel,boolean ecdOk,int mask) throws Exception {
@@ -167,12 +167,43 @@ public class EmuAccPath extends GhidraScript {
         prev=now; } }
     if(!fault.isEmpty()) println("FAULT "+fault);
   }
+  // Replays logged inputs, one CSV row per 20 ms cycle, and prints the controller's terms next to the logged result. Columns:
+  // t, speed 0.01 km/h, rpm, ACC_01 accel raw, status, jerk raw neg, pos, ACC_Minimale_Bremsung, ACC_Anhalten, driver (pedal) net torque 1/32 Nm, drag 1/32 Nm (negative),
+  // minimum torque 1/32 Nm, ESP_Verz_TSK_aktiv, ESP_Status_Bremsdruck, ECD_nicht_verfuegbar, ESP_Laengsbeschl raw, payload raw[, logged torque demand in 2 Nm at the wheel: sets the integrator]. A row "# text" restores the engaged state.
+  void replay(String csv,String out,String cal) throws Exception {
+    boolean i0=false; // "i0" in the cal list: experiment, no positive integrator
+    if(!cal.equals("-")) for(String c: cal.split(",")){ if(c.equals("i0")){ i0=true; continue; } String[] k=c.split("="); long a=Long.parseLong(k[0],16); int v=Integer.parseInt(k[1],16); w8(a,v); w8(a|0x20000000L,v); }
+    java.io.PrintWriter o=new java.io.PrintWriter(new java.io.FileWriter(out),true); boolean first=true; int n=0; o.println("t,state,en,set,c94,act,ratio,c0,p,i,c98,c90,ca6,c74,c6e,c2,c9e,caa,c113c,ce0,c9a,cae,cb8,cfe,cf4,cf8,c8c,d11d3,d11cb,d11d2");
+    for(String l: java.nio.file.Files.readAllLines(java.nio.file.Paths.get(csv))){
+      if(l.startsWith("#")){ for(int i=0;i<2;i++) emu.writeMemory(A(RAM[i][0]),snap[i]); first=true; fault=""; o.println(l); continue; }
+      if(!fault.isEmpty()) continue;
+      String[] f=l.split(","); int[] x=new int[f.length]; for(int i=1;i<f.length;i++) x[i]=Integer.parseInt(f[i]);
+      inputs(x[1]/100.0,x[4],0,x[14]==0,r8(0x80043422L)); w16(0xd0007bacL,x[3]); w16(0xd00082a2L,x[2]); w8(0xd000b3e5L,x[5]); w8(0xd000b3e6L,x[6]);
+      w8(0xd000a7afL,x[7]); w8(0xd000a7aeL,x[8]); w16(0xd000741cL,x[9]); w16(0xd0007b14L,x[10]); w16(0xd0009e18L,x[10]); w16(0xd0007a7aL,x[11]);
+      w8(0xd000a4ebL,x[12]); w8(0xd000a4f1L,x[13]); w8(0xd000a4f2L,x[14]); w16(0xd0007c34L,x[15]); w8(0xd000b1d7L,0x80); w16(0xd0007b6cL,x[16]);
+      if(first){ int v=x[1]; w16(0xd0007ce8L,v); w16(0xd0007ceaL,0x8000); w16(0xd0007cecL,0x8000);
+        for(long y=0xc00011baL;y<0xc00011e6L;y+=2) w16(y,0x8000); for(long y=0xc00011e6L;y<0xc00011fcL;y+=2) w16(y,v); first=false; }
+      cycle(); n++; if(!fault.isEmpty()){ o.println("FAULT "+fault); println("FAULT "+l+" "+fault); continue; }
+      if(i0&&r8(0xc00010a7L)<0x80) w32(0xc00010a4L,0);
+      if(f.length>17) w32(0xc00010a4L,64L*(x[17]-s16(0xc00010c0L)-s16(0xc00010d4L)/4)); // set the integrator once from the logged torque demand
+      double k=850e-6; int ia=r16(0xc00010a4L)|(r16(0xc00010a6L)<<16);
+      o.println(String.format("%s,%d,%d,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%d",f[0],r8(0xd000b28eL),r8(0xd000a58cL),(r16(0xd0007c8eL)-0x8000)*k,(r16(0xd0007c94L)-0x8000)*k,(r16(0xd0007cecL)-0x8000)*k,
+        r16(0xd0007cd2L),s16(0xc00010c0L),s16(0xc00010d4L),ia,s16(0xd0007c98L),s16(0xd0007c90L),s16(0xd0007ca6L),s16(0xd0007c74L),s16(0xd0007c6eL),s16(0xc00010c2L),s16(0xd0007c9eL),s16(0xd0007caaL),s16(0xc000113cL),r16(0xd0007ce0L),
+        (r16(0xd0007c9aL)-0x8000)*k,(r16(0xd0007caeL)-0x8000)*k,(r16(0xd0007cb8L)-0x8000)*k,s16(0xd0007cfeL),s16(0xd0007cf4L),r16(0xd0007cf8L),s16(0xd0007c8cL),r8(0xd00011d3L),r8(0xd00011cbL),r8(0xd00011d2L)));
+    }
+    o.close(); println("replayed "+n+" cycles");
+  }
+  // args: "replay <in.csv> <out.csv> <cal|->"  or
   // args: "profile[5] <cal|-> <phase> [<phase> ...]"  or  "latch <kmh> <holdCycles> <ok|gone> <maskHex> <raw> [<raw> ...]"  or  "trace <kmh> <accel> <ok|gone> <maskHex> <cycles>"  or  "<accel> <cycles> <kmh> [<kmh> ...]"
   public void run() throws Exception {
     emu=new EmulatorHelper(currentProgram);
     try{ System.setErr(new java.io.PrintStream(new java.io.OutputStream(){public void write(int b){}})); }catch(Throwable t){}
+    // native run between the instructions that need fixing; each of them and the return address is a breakpoint
+    int nb=0; for(ghidra.program.model.listing.Instruction in: currentProgram.getListing().getInstructions(new ghidra.program.model.address.AddressSet(A(0x80080000L),A(0x801fffffL)),true)) if(decode(in.getAddress().getOffset())!=NONE){ emu.setBreakpoint(in.getAddress()); nb++; }
+    emu.setBreakpoint(A(SENT)); println(nb+" fixed-up instructions");
     String[] a=getScriptArgs(); selfTest(); engage();
-    if(a[0].startsWith("profile")) profile(a[1],java.util.Arrays.copyOfRange(a,2,a.length));
+    if(a[0].equals("replay")) replay(a[1],a[2],a[3]);
+    else if(a[0].startsWith("profile")) profile(a[1],java.util.Arrays.copyOfRange(a,2,a.length));
     else if(a[0].equals("trace")) run(Double.parseDouble(a[1]),Double.parseDouble(a[2]),a[3].equals("ok"),Integer.parseInt(a[4],16),Integer.parseInt(a[5]),true,false);
     else if(a[0].equals("latch")) for(int i=5;i<a.length;i++) println(latch(Double.parseDouble(a[1]),Integer.parseInt(a[i]),Integer.parseInt(a[2]),a[3].equals("ok"),Integer.parseInt(a[4],16)));
     else for(int i=2;i<a.length;i++) for(int k=0;k<4;k++)

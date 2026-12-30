@@ -246,7 +246,20 @@ request itself plays no part, and `7cb8` is not sent before.
 overrun, at a request of -0.36 to -0.90 m/s² and 0.8 to over 5 s after it crossed zero. Net torque follows the demand (Motor_01) with a lag of 0.32-0.36 s
 in gears 2-4, so at that moment the engine often does not deliver the drag yet. Worst case 194.2 s: request -0.90, measured -0.1 m/s²,
 demand -25 Nm, actual torque -2 Nm net. `TSK_ax_Getriebe` follows ACC_01 without visible lag, so the setpoint is not what is late.
-Raising the curve should start the brake earlier; not emulated.
+
+**The loop behind it** [code, emu]. `7c98` = feed-forward (`c00010c0`: mass × jerk-limited request + road load) + P (`c00010d4`/4) + I (`c00010a4`/64), one
+unit being about 2 Nm at the wheels. It is almost pure feed-forward: 1 m/s² of error gives only about 25 units of P against about 390 units of
+feed-forward per m/s² requested. The measured deceleration therefore hardly brings the brake forward, and the lagging engine torque is not an input.
+
+`EmuAccPath.java replay` runs the chain on logged speed, rpm, request, drag and ESP signals, with I set once from the logged demand 3 s before the
+brake start. The enable then comes within 0.16 s of the car in 9 of 13 starts (takeover: 194.14 s, car 194.16 s). Of the other four, one
+is 0.5 s late, two do not trigger within 0.5 s after the car, and one cannot be seeded because the demand was already at its floor. Payload is assumed (400 kg; 0 or 600 kg
+shifts the takeover by +0.34/-0.20 s).
+
+Approximate request at the enable in the 9 matching starts: drag 0.22-0.55 m/s² (largest in low gears), road load 0.01-0.11, threshold and remainder
+0.12-0.23, I between -0.17 and +0.10. In the takeover I still held about 190 units (0.5 m/s²) of drive torque when the request crossed zero; without I the
+enable would come only about 0.16 s earlier. Variants of the takeover, with the logged car motion kept: curve raised by 100 or by 200 counts 0.08 s
+earlier (both), request 0.6 m/s² stronger from the zero crossing 0.52 s earlier, 0.35 s lead on a falling request 0.40 s earlier.
 
 **TSK_04 (0x10E), `80137d0c`:** status (`b28d`), `TSK_zul_Regelabw` (`7cc2`), `TSK_ax_Getriebe` (`7c92`),
 `TSK_Wunsch_Uebersetz` (`7d06`).

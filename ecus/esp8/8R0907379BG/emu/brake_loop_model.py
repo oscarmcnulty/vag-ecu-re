@@ -3,7 +3,7 @@
 usage: brake_loop_model.py                       the TSK_02 -> EPB_01 handover, term by term
        brake_loop_model.py <dir> [<model dir>]   predicts logged handovers; dir = output of ../../../simos85/model/extract.py
 
-From firmware: winner rule, gains, dead band, integrator limits, start rule. Fitted to the emulated chain: acceleration filter, brake build-up. Fitted to the car: CAR_LAG.
+From firmware: winner rule, gains, dead band, integrator limits, start rule. Fitted to the emulated chain: acceleration filter, brake build-up.
 strength = real deceleration per unit of force / what the ESP assumes (231 counts per m/s2)."""
 import sys, os
 import numpy as np
@@ -13,9 +13,8 @@ KP, KI, LEAD, RATE = {2: 193, 3: 161}, {2: 22, 3: 8}, {2: 218, 3: 437}, {2: 40.,
 
 
 class Loop:
-    def __init__(self, acc=0., rule="firmware", lag=(0., 0.)):
-        """lag = build-up and release time constant in s of the real brakes against the ESP's estimate (not in the emulated chain)"""
-        self.rule = rule; self.lag = lag; self.force = 0.; self.win = 0; self.epb_before = self.tsk_before = False
+    def __init__(self, acc=0., rule="firmware"):
+        self.rule = rule; self.win = 0; self.epb_before = self.tsk_before = False
         self.i = self.out = self.level = 0.; self.f1 = self.meas = self.acc = acc; self.hist = [acc] * 3; self.dead = 3; self.pump = False; self.last = 0
         self.ff = self.p = self.ipart = 0.; self.start = ""
 
@@ -51,13 +50,11 @@ class Loop:
         else: self.pump = False; self.level += (self.out - self.level) * .6
         if self.level >= self.out or win != self.last: self.pump = False
         self.last = win
-        self.force += (self.level - self.force) * .02 / ((self.lag[0] if self.level > self.force else self.lag[1]) + .02)
-        self.acc += (coast - strength * self.force / K - self.acc) * .344
+        self.acc += (coast - strength * self.level / K - self.acc) * .344
         return self.acc
 
 
 A1, A2, DELAY, GAP = .10, .48, 0, 60
-CAR_LAG = .3, .05                                                 # chosen by the fit of the TSK_02 phases, before the handover
 
 
 def show(strength, lead):
@@ -89,7 +86,7 @@ def logs(d, md):
 
 
 def replay(e, strength, bias, rule):
-    m = Loop(e["a"][0], rule, CAR_LAG); n = lambda x: None if np.isnan(x) else float(x)
+    m = Loop(e["a"][0], rule); n = lambda x: None if np.isnan(x) else float(x)
     return np.array([m.step(n(e["rq"][j]), n(e["er"][j]), e["coast"][j] + bias, strength) for j in range(len(e["a"]))])
 
 
@@ -97,25 +94,20 @@ def change(y, k): return y[k - 10:k].mean() - y[k + 5:k + 20].mean()      # nega
 
 
 def evaluate(R):
-    """brake strength and coasting error are fitted for every stop on its TSK_02 phase only; the rest is prediction"""
+    """One brake strength for all stops, taken from the OTHER firm stops after their switch (EPB_01's direct part anchors the level there).
+    It cannot be taken from the TSK_02 phase: that integrator reaches the target with any strength. Only the coasting error comes from the stop's own TSK_02 phase."""
     R = [e for e in R if abs(change(e["ax"], e["k"]) - change(e["a"], e["k"])) < .5]      # sensor and wheel speed disagree: bump
-    for e in R:
-        k = e["k"]
-        e["g"], e["b"] = min(((g, b) for g in np.arange(.2, 1.5, .05) for b in np.arange(-.4, .41, .1)), key=lambda x: ((replay(e, *x, "firmware")[:k] - e["a"][:k]) ** 2).sum())
-    k = np.array([e["k"] for e in R]); car = np.array([change(e["ax"], e["k"]) for e in R]); firm = np.array([e["rq"][e["k"] - 1] < -1.2 for e in R])
-    print(f"{len(R)} handovers, {firm.sum()} firm (request below -1.2). Fitted brake strength: median {np.median([e['g'] for e in R]):.2f}, middle half {np.quantile([e['g'] for e in R], .25):.2f}-{np.quantile([e['g'] for e in R], .75):.2f}")
-    T = (-10, -1, 5, 10, 15, 20, 30, 40); rel = lambda y, e: y - y[e["k"] - 10:e["k"]].mean()
-    print("                                    firm  gentle  correlation  rms error 1 s after | firm stops, deceleration change against before, at " + " ".join(f"{t * .02:+.1f}" for t in T) + " s")
-    line = lambda Y: " ".join(f"{np.mean([rel(y, e)[e['k'] + t - 1:e['k'] + t + 2].mean() for y, e, f in zip(Y, R, firm) if f]):+.2f}" for t in T)
-    print(f"  {'car':32s} {car[firm].mean():+.2f}   {car[~firm].mean():+.2f}  {'':32s} | {line([e['ax'] for e in R])}")
+    k = np.array([e["k"] for e in R]); firm = np.array([e["rq"][e["k"] - 1] < -1.2 for e in R]); G = np.arange(.4, 1.11, .05); T = (-10, -1, 5, 10, 15, 20, 30, 40)
+    rel = lambda y, e: y - y[e["k"] - 10:e["k"]].mean(); two = lambda y, e: np.array([rel(y, e)[e["k"] + a:e["k"] + b].mean() for a, b in ((5, 20), (25, 45))])
+    car = np.array([two(e["ax"], e) for e in R]); line = lambda Y, m: " ".join(f"{np.mean([rel(Y[i], R[i])[k[i] + t - 1:k[i] + t + 2].mean() for i in np.where(m)[0]]):+.2f}" for t in T)
+    print(f"{len(R)} handovers, {firm.sum()} firm (request below -1.2). Change of the acceleration 0.1-0.4 / 0.5-0.9 s after the switch (+ = brakes less), rms error in the first second")
+    print(f"  {'car':30s} firm {car[firm].mean(0).round(2)}, gentle {car[~firm].mean(0).round(2)} | firm at " + " ".join(f"{t * .02:+.1f}" for t in T) + f" s: {line([e['ax'] for e in R], firm)}")
     for nm, rule in (("model with the firmware's reset", "firmware"), ("model, integrator carried over", "carry_over")):
-        Y = [replay(e, e["g"], e["b"], rule) for e in R]; c = np.array([change(y, q) for y, q in zip(Y, k)])
-        rms = lambda m: np.sqrt(np.mean([((rel(y, e) - rel(e["a"], e))[e["k"]:] ** 2).mean() for y, e, f in zip(Y, R, m) if f]))
-        print(f"  {nm:32s} {c[firm].mean():+.2f}   {c[~firm].mean():+.2f}   {np.corrcoef(c, car)[0, 1]:+.2f}   firm {rms(firm):.2f}, gentle {rms(~firm):.2f}   | {line(Y)}")
-    for nm, m in (("TSK_02 for less than 1.6 s before", k < 80), ("longer", k >= 80)):
-        I = [i for i in range(len(R)) if firm[i] and m[i]]; Y = [replay(R[i], R[i]["g"], R[i]["b"], "firmware") for i in I]
-        f = lambda Z: " ".join(f"{np.mean([rel(z, R[i])[k[i] + t - 1:k[i] + t + 2].mean() for z, i in zip(Z, I)]):+.2f}" for t in T[2:])
-        print(f"  firm, {nm} (n {len(I)}), at +0.1 to +0.8 s: car {f([R[i]['ax'] for i in I])} | model {f(Y)}")
+        fit = lambda e, g: replay(e, g, min(np.arange(-.4, .41, .1), key=lambda b: ((replay(e, g, b, rule) - e["a"])[:e["k"]] ** 2).sum()), rule)
+        Y = [[fit(e, g) for g in G] for e in R]; err = np.array([[((rel(y, e) - rel(e["a"], e))[e["k"]:] ** 2).mean() for y in Z] for Z, e in zip(Y, R)])
+        best = [int(np.argmin(err[[j for j in np.where(firm)[0] if j != i]].mean(0))) for i in range(len(R))]
+        P = [Y[i][best[i]] for i in range(len(R))]; c = np.array([two(y, e) for y, e in zip(P, R)]); q = np.array([err[i, best[i]] for i in range(len(R))])
+        print(f"  {nm:30s} firm {c[firm].mean(0).round(2)}, gentle {c[~firm].mean(0).round(2)} | {line(P, firm)} | strength {np.mean(G[best]):.2f}, rms firm {q[firm].mean() ** .5:.2f} gentle {q[~firm].mean() ** .5:.2f}, correlation {np.corrcoef(c[:, 0], car[:, 0])[0, 1]:+.2f}")
     return R, car, firm
 
 

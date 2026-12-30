@@ -152,7 +152,7 @@ Checked on the car: the controller replayed with the logged speed gives the outp
 | 0.75 | +0.04 | +0.07 | 0.84 | -0.21 |
 | 0.60 | **-0.13** | **0.02** | 0.87 | -0.07 |
 
-So the brakes give clearly less than the ESP assumes; about 0.6 fits here, the small model below gives a median of 0.55. The figure includes errors of the coasting model. The case "requested weaker first" is
+So the brakes give clearly less than the ESP assumes; about 0.6 fits here, the small model below gives 0.75 (it does not use the TSK_02 phase, which cannot show the strength). The figure includes errors of the coasting model. The case "requested weaker first" is
 emulated only; no log contains it.
 
 The start rule is general: the TSK_02 requester `0x44ae4` contains the same choice (`0x403b43` bit 6 if it was already requested while another request won) [code].
@@ -161,27 +161,31 @@ The start rule is general: the TSK_02 requester `0x44ae4` contains the same choi
 output does not raise the force.
 
 **Small model without firmware**: `emu/brake_loop_model.py` contains the winner rule, both sets of gains, the dead band, the start rule and a fitted brake build-up. It follows 8 emulated runs to 0.08 m/s² rms.
-With a directory of extracted logs it predicts the handovers: brake strength and coasting error are fitted on the TSK_02 phase of each stop only, everything after the switch is prediction.
+With a directory of extracted logs it predicts the handovers. One brake strength is used for all stops, taken from the other firm stops after their switch; only the coasting error comes from the TSK_02 phase of the stop itself.
 
-| 27 handovers, change of deceleration 0.1-0.4 s after the switch | 10 firm | 17 gentle | correlation with the car | error in the first second, firm |
-|---|---|---|---|---|
-| car | -0.17 | +0.01 | | |
-| model with the reset | -0.21 | -0.04 | 0.67 | 0.26 m/s² rms |
-| model with the integrator carried over | +0.13 | +0.02 | -0.33 | 0.34 m/s² rms |
+| 27 handovers, change of deceleration after the switch | 10 firm, 0.1-0.4 s | 10 firm, 0.5-0.9 s | 17 gentle, 0.1-0.4 s | correlation with the car | error in the first second, firm |
+|---|---|---|---|---|---|
+| car | -0.17 | -0.07 | +0.01 | | |
+| model with the reset, strength 0.75 | -0.15 | -0.13 | +0.02 | 0.72 | 0.21 m/s² rms |
+| model with the integrator carried over, best strength 1.05 | +0.05 | +0.04 | +0.01 | 0.10 | 0.28 m/s² rms |
 
-This includes a lag of the real brakes against the ESP's estimate: 0.3 s when building up, 0.05 s when releasing. It was chosen by the fit before the handover. The real force is therefore still below the estimate when
-the switch comes, and falls less than the estimate does. Without the lag the model predicts -0.31.
+**The strength must not be fitted on the TSK_02 phase** [emu, car]. The TSK_02 integrator reaches the target with any brake strength, so that phase hardly shows it (rms 0.136 at 0.55, 0.148 at 0.70). The level replayed
+there is just as uncertain: an error of +-0.05 m/s² in the logged acceleration moves it from 1.9 to 3.3 m/s² before the switch in the firm stops of route 000003f8, but only from 2.0 to 2.15 after it, because the direct
+part of EPB_01 anchors it. A strength taken from the TSK_02 phase comes out too low (0.55), and the model then predicts too large a drop and too slow a recovery. Direct EPB_01 starts in the same route give 0.71
+(median of 5, 0.34-1.09).
 
-**Recovery** [car]. After short TSK_02 phases (below 1.6 s, 4 firm stops, 2 drives) the car stays 0.1-0.3 m/s² weaker for the whole 0.9 s; so does the model (0.05-0.27, too little at 0.3-0.4 s). After longer ones (6 firm stops) it is back after about 0.5 s while
-the model stays 0.25-0.3 weaker. All six are from route 000003f8, so the length of the TSK_02 phase cannot be separated from that drive. **The cause is open.** Tested:
+**Not explained:** in the 6 firm stops of route 000003f8 the car brakes 0.17 +- 0.09 m/s² more than the model (at strength 0.70) 0.5-0.9 s after the switch; at 0.1-0.4 s there is no difference. Part of it is the
+coasting model, which expects the drag to weaken when the converter opens or the gearbox shifts 3-2 (0.66-0.84 s after the switch); while braking the car shows only about 0.4 of that change.
+
+Ruled out as cause of the recovery:
 
 | idea | result |
 |---|---|
+| EPB_01 requested before it wins (no reset) | no. TSK_02 (14.1 counts per step) and EPB_01 (28.2) decode to equal counts for equal requests, and the first EPB_01 frame was at least as strong as TSK_02 in every firm stop |
+| parking brake | 0 kN in all frames above 3 km/h |
 | engine inertia | 0.27 kg m², fitted on driving without brakes; its effect here is only 0.04 m/s² |
-| speed, or a different brake strength per request | no better fit over 46 braking phases |
-| converter opening (`GE_Status_Kupplung` in Getriebe_01: 0 open, 1 regulated, 2 closed) | no. The status changes to 0 at 0.66-0.84 s and engine and turbine speed separate only at 0.74-1.26 s (long stops); the braking starts to return at 0.2-0.4 s. Over 34 openings while braking the deceleration grows by only 0.05 m/s². (The coasting model wrongly expects it to weaken by 0.27 +- 0.03, 21 openings away from handovers.) |
-| converter regulated instead of closed | closed at the switch in all 4 short stops, regulated in 5 of the 6 long ones, but the brakes are equally strong in both states before the switch (median 0.54 and 0.51 of the assumed) |
-| 4-3 downshift ending at the switch | within 0.4 s of it in 3 of the 6 long stops. Alone it does nothing: 0.04 m/s² or less over 17 shift ends while braking without a handover |
+| converter opening (`GE_Status_Kupplung` in Getriebe_01: 0 open, 1 regulated, 2 closed) | opens at 0.66-0.84 s, engine and turbine speed separate at 0.74-1.26 s; the braking starts to return at 0.2-0.4 s |
+| 4-3 downshift ending at the switch | alone 0.04 m/s² or less over 17 shift ends while braking without a handover |
 | the ESP compensates engine torque | not found: none of 190 inputs that the emulation leaves at 0, changed one at a time, alters the controller output, except the hold timer, which ends the request |
 
 More overlap alone does not help: the requests are never added, the stronger one wins. The speed does not matter either: the handover is identical from 16 to 40 km/h [emu]. The pump stops and the circuits go from

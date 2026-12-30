@@ -152,7 +152,25 @@ Checked on the car: the controller replayed with the logged speed gives the outp
 | 0.75 | +0.04 | +0.07 | 0.84 | -0.21 |
 | 0.60 | **-0.13** | **0.02** | 0.87 | -0.07 |
 
-So the brakes give about 0.6 of what the ESP assumes. This figure includes errors of the coasting model. The case "requested weaker first" is emulated only; no log contains it.
+So the brakes give clearly less than the ESP assumes; about 0.6 fits here, the small model below gives a median of 0.40. The figure includes errors of the coasting model. The case "requested weaker first" is
+emulated only; no log contains it.
+
+The start rule is general: the TSK_02 requester `0x44ae4` contains the same choice (`0x403b43` bit 6 if it was already requested while another request won) [code].
+
+**A second effect slows the recovery** [emu]: after the switch the pump stands still until the EPB_01 output is about 50-65 counts (0.25 m/s²) above the estimated brake level. Until then a growing
+output does not raise the force.
+
+**Small model without firmware**: `emu/brake_loop_model.py` contains the winner rule, both sets of gains, the dead band, the start rule and a fitted brake build-up. It follows 8 emulated runs to 0.08 m/s² rms.
+With a directory of extracted logs it predicts the handovers: brake strength and coasting error are fitted on the TSK_02 phase of each stop only, everything after the switch is prediction.
+
+| 27 handovers, change of deceleration 0.1-0.4 s after the switch | 10 firm | 17 gentle | correlation with the car |
+|---|---|---|---|
+| car | -0.17 | +0.01 | |
+| model with the reset | -0.31 | -0.03 | 0.73 (firm only: 0.87) |
+| model with the integrator carried over | +0.09 | +0.01 | -0.13 |
+
+The reset explains the direction and which stops are affected. Not explained: the model predicts too large a drop, and the car has recovered after 0.8 s (+0.03 against before the switch) while the model has not (+0.26).
+Over the first second as a whole both variants therefore have the same error in firm stops (0.30 m/s² rms).
 
 More overlap alone does not help: the requests are never added, the stronger one wins. The speed does not matter either: the handover is identical from 16 to 40 km/h [emu]. The pump stops and the circuits go from
 mode 5 to 14 at the switch (+0xce); with a carried-over level this happens without a drop.

@@ -237,6 +237,17 @@ the emulation −0.1 m/s² leaves it off and −0.2 m/s² sets it. `7cb8` follow
 set. `a58c` does not depend on ECD: if ECD is unavailable and the state machine is kept active, the engine
 still asks for braking, and diagnosis 278 latches status 3 (`low_speed_floors.md`).
 
+How `a58c` is formed [code]: `8013c5d4` subtracts engine drag from the torque demand `7c98`; the rest is `7c90`. When it falls below the
+curve `7ca6` (`0x80061000`, -40 to -75 over speed; released about 47 counts higher), flag `11d3` clears and `7ca2` passes the rest on, limited to at
+most -3. `8013e3f8` follows it with a rate limit into `c000113c`, and `a58c` is set at `c000113c` <= -3 (`0x80043a7a`). The deceleration
+request itself plays no part, and `7cb8` is not sent before.
+
+**This is the main brake delay above 15 km/h** [car, route 000003f8, 12 brake starts]. The ESP is asked only once the torque demand has run down to
+overrun, at a request of -0.36 to -0.90 m/s² and 0.8-4.6 s after it crossed zero. Net torque follows the demand (Motor_01) with a lag of 0.32-0.36 s
+in gears 2-4, so at that moment the engine often does not deliver the drag yet. Worst case 194.2 s: request -0.90, measured -0.1 m/s²,
+demand -25 Nm, actual torque -2 Nm net. `TSK_ax_Getriebe` follows ACC_01 without visible lag, so the setpoint is not what is late.
+Raising the curve should start the brake earlier; not emulated.
+
 **TSK_04 (0x10E), `80137d0c`:** status (`b28d`), `TSK_zul_Regelabw` (`7cc2`), `TSK_ax_Getriebe` (`7c92`),
 `TSK_Wunsch_Uebersetz` (`7d06`).
 

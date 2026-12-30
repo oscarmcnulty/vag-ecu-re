@@ -3,7 +3,7 @@
 usage: brake_loop_model.py                       the TSK_02 -> EPB_01 handover, term by term
        brake_loop_model.py <dir> [<model dir>]   predicts logged handovers; dir = output of ../../../simos85/model/extract.py
 
-From firmware: winner rule, gains, dead band, integrator limits, start rule. Fitted to the emulated chain: acceleration filter, brake build-up.
+From firmware: winner rule, gains, dead band, integrator limits, start rule. Fitted to the emulated chain: acceleration filter, brake build-up. Fitted to the car: CAR_LAG.
 strength = real deceleration per unit of force / what the ESP assumes (231 counts per m/s2)."""
 import sys, os
 import numpy as np
@@ -13,8 +13,9 @@ KP, KI, LEAD, RATE = {2: 193, 3: 161}, {2: 22, 3: 8}, {2: 218, 3: 437}, {2: 40.,
 
 
 class Loop:
-    def __init__(self, acc=0., rule="firmware"):
-        self.rule = rule; self.win = 0; self.epb_before = self.tsk_before = False
+    def __init__(self, acc=0., rule="firmware", lag=(0., 0.)):
+        """lag = build-up and release time constant in s of the real brakes against the ESP's estimate (not in the emulated chain)"""
+        self.rule = rule; self.lag = lag; self.force = 0.; self.win = 0; self.epb_before = self.tsk_before = False
         self.i = self.out = self.level = 0.; self.f1 = self.meas = self.acc = acc; self.hist = [acc] * 3; self.dead = 3; self.pump = False; self.last = 0
         self.ff = self.p = self.ipart = 0.; self.start = ""
 
@@ -50,11 +51,13 @@ class Loop:
         else: self.pump = False; self.level += (self.out - self.level) * .6
         if self.level >= self.out or win != self.last: self.pump = False
         self.last = win
-        self.acc += (coast - strength * self.level / K - self.acc) * .344
+        self.force += (self.level - self.force) * .02 / ((self.lag[0] if self.level > self.force else self.lag[1]) + .02)
+        self.acc += (coast - strength * self.force / K - self.acc) * .344
         return self.acc
 
 
 A1, A2, DELAY, GAP = .10, .48, 0, 60
+CAR_LAG = .3, .05                                                 # chosen by the fit of the TSK_02 phases, before the handover
 
 
 def show(strength, lead):
@@ -86,7 +89,7 @@ def logs(d, md):
 
 
 def replay(e, strength, bias, rule):
-    m = Loop(e["a"][0], rule); n = lambda x: None if np.isnan(x) else float(x)
+    m = Loop(e["a"][0], rule, CAR_LAG); n = lambda x: None if np.isnan(x) else float(x)
     return np.array([m.step(n(e["rq"][j]), n(e["er"][j]), e["coast"][j] + bias, strength) for j in range(len(e["a"]))])
 
 
@@ -109,6 +112,10 @@ def evaluate(R):
         Y = [replay(e, e["g"], e["b"], rule) for e in R]; c = np.array([change(y, q) for y, q in zip(Y, k)])
         rms = lambda m: np.sqrt(np.mean([((rel(y, e) - rel(e["a"], e))[e["k"]:] ** 2).mean() for y, e, f in zip(Y, R, m) if f]))
         print(f"  {nm:32s} {c[firm].mean():+.2f}   {c[~firm].mean():+.2f}   {np.corrcoef(c, car)[0, 1]:+.2f}   firm {rms(firm):.2f}, gentle {rms(~firm):.2f}   | {line(Y)}")
+    for nm, m in (("TSK_02 for less than 1.6 s before", k < 80), ("longer", k >= 80)):
+        I = [i for i in range(len(R)) if firm[i] and m[i]]; Y = [replay(R[i], R[i]["g"], R[i]["b"], "firmware") for i in I]
+        f = lambda Z: " ".join(f"{np.mean([rel(z, R[i])[k[i] + t - 1:k[i] + t + 2].mean() for z, i in zip(Z, I)]):+.2f}" for t in T[2:])
+        print(f"  firm, {nm} (n {len(I)}), at +0.1 to +0.8 s: car {f([R[i]['ax'] for i in I])} | model {f(Y)}")
     return R, car, firm
 
 

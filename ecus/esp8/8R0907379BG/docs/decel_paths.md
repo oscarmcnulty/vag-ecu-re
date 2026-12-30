@@ -152,7 +152,7 @@ Checked on the car: the controller replayed with the logged speed gives the outp
 | 0.75 | +0.04 | +0.07 | 0.84 | -0.21 |
 | 0.60 | **-0.13** | **0.02** | 0.87 | -0.07 |
 
-So the brakes give clearly less than the ESP assumes; about 0.6 fits here, the small model below gives a median of 0.40. The figure includes errors of the coasting model. The case "requested weaker first" is
+So the brakes give clearly less than the ESP assumes; about 0.6 fits here, the small model below gives a median of 0.55. The figure includes errors of the coasting model. The case "requested weaker first" is
 emulated only; no log contains it.
 
 The start rule is general: the TSK_02 requester `0x44ae4` contains the same choice (`0x403b43` bit 6 if it was already requested while another request won) [code].
@@ -163,14 +163,24 @@ output does not raise the force.
 **Small model without firmware**: `emu/brake_loop_model.py` contains the winner rule, both sets of gains, the dead band, the start rule and a fitted brake build-up. It follows 8 emulated runs to 0.08 m/s² rms.
 With a directory of extracted logs it predicts the handovers: brake strength and coasting error are fitted on the TSK_02 phase of each stop only, everything after the switch is prediction.
 
-| 27 handovers, change of deceleration 0.1-0.4 s after the switch | 10 firm | 17 gentle | correlation with the car |
-|---|---|---|---|
-| car | -0.17 | +0.01 | |
-| model with the reset | -0.31 | -0.03 | 0.73 (firm only: 0.87) |
-| model with the integrator carried over | +0.09 | +0.01 | -0.13 |
+| 27 handovers, change of deceleration 0.1-0.4 s after the switch | 10 firm | 17 gentle | correlation with the car | error in the first second, firm |
+|---|---|---|---|---|
+| car | -0.17 | +0.01 | | |
+| model with the reset | -0.21 | -0.04 | 0.67 | 0.26 m/s² rms |
+| model with the integrator carried over | +0.13 | +0.02 | -0.33 | 0.34 m/s² rms |
 
-The reset explains the direction and which stops are affected. Not explained: the model predicts too large a drop, and the car has recovered after 0.8 s (+0.03 against before the switch) while the model has not (+0.26).
-Over the first second as a whole both variants therefore have the same error in firm stops (0.30 m/s² rms).
+This includes a lag of the real brakes against the ESP's estimate: 0.3 s when building up, 0.05 s when releasing. It was chosen by the fit before the handover. The real force is therefore still below the estimate when
+the switch comes, and falls less than the estimate does. Without the lag the model predicts -0.31.
+
+**Recovery** [car]. After short TSK_02 phases (below 1.6 s, 4 firm stops, 2 drives) the car stays 0.1-0.3 m/s² weaker for the whole 0.9 s; so does the model (0.05-0.27, too little at 0.3-0.4 s). After longer ones (6 firm stops) it is back after about 0.5 s while
+the model stays 0.25-0.3 weaker. All six are from route 000003f8, so the length of the TSK_02 phase cannot be separated from that drive. **The cause is open.** Tested:
+
+| idea | result |
+|---|---|
+| engine inertia | 0.27 kg m², fitted on driving without brakes; its effect here is only 0.04 m/s² |
+| speed, or a different brake strength per request | no better fit over 46 braking phases |
+| converter opening 0.7-0.8 s after the switch | while braking the car decelerates 0.27 +- 0.03 m/s² more than the coasting model says once it opens (21 openings away from handovers; without brakes the model is right). Real, but too late to explain the first half second |
+| the ESP compensates engine torque | not found: none of 190 inputs that the emulation leaves at 0, changed one at a time, alters the controller output, except the hold timer, which ends the request |
 
 More overlap alone does not help: the requests are never added, the stronger one wins. The speed does not matter either: the handover is identical from 16 to 40 km/h [emu]. The pump stops and the circuits go from
 mode 5 to 14 at the switch (+0xce); with a carried-over level this happens without a drop.

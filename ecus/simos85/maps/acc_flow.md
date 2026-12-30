@@ -242,8 +242,8 @@ curve `7ca6` (`0x80061000`, -40 to -75 over speed; released about 47 counts high
 most -3. `8013e3f8` follows it with a rate limit into `c000113c`, and `a58c` is set at `c000113c` <= -3 (`0x80043a7a`). The deceleration
 request itself plays no part, and `7cb8` is not sent before.
 
-**This is the main brake delay above 15 km/h** [car, route 000003f8, 12 brake starts]. The ESP is asked only once the torque demand has run down to
-overrun, at a request of -0.36 to -0.90 m/s² and 0.8-4.6 s after it crossed zero. Net torque follows the demand (Motor_01) with a lag of 0.32-0.36 s
+**This is the main brake delay above 15 km/h** [car, route 000003f8, 13 brake starts]. The ESP is asked only once the torque demand has run down to
+overrun, at a request of -0.36 to -0.90 m/s² and 0.8 to over 5 s after it crossed zero. Net torque follows the demand (Motor_01) with a lag of 0.32-0.36 s
 in gears 2-4, so at that moment the engine often does not deliver the drag yet. Worst case 194.2 s: request -0.90, measured -0.1 m/s²,
 demand -25 Nm, actual torque -2 Nm net. `TSK_ax_Getriebe` follows ACC_01 without visible lag, so the setpoint is not what is late.
 Raising the curve should start the brake earlier; not emulated.

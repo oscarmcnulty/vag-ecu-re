@@ -92,8 +92,8 @@ reaches `ECD_Fehler`, what the two flags are and the cycle time are not traced.
 A refused brake request below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
 engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
 
-**TSK_02 response** [car, route 000003f8]. `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms. The deceleration then needs about 1 s to reach
-the request, which starts as a step (12 starts). After the first second the lag is 0.12 s with gain 0.90, against 0.16 s and 0.98 for EPB_01 below 15 km/h,
+**TSK_02 response** [car, route 000003f8]. `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms. The deceleration then needs about 1 s or more to reach
+the request, which starts as a step (13 starts). After the first second the lag is 0.12 s with gain 0.90, against 0.16 s and 0.98 for EPB_01 below 15 km/h,
 so the ESP is not slower on TSK_02. Most of the brake delay arises before the enable, in the engine (`../../../simos85/maps/acc_flow.md` §8).
 
 **EPB_01 starting while TSK_02 brakes gives a dip** [car, route 000003f8]. The relay starts EPB_01 at 20 km/h. With about -1.5 to -2.1 m/s²

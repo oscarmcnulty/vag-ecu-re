@@ -242,7 +242,7 @@ curve `7ca6` (`0x80061000`, -40 to -75 over speed; released about 47 counts high
 most -3. `8013e3f8` follows it with a rate limit into `c000113c`, and `a58c` is set at `c000113c` <= -3 (`0x80043a7a`). The deceleration
 request itself plays no part, and `7cb8` is not sent before.
 
-**This is the main brake delay above 15 km/h** [car, route 000003f8, 13 brake starts]. The ESP is asked only once the torque demand has run down to
+**This delays the start of braking above 15 km/h** [car, route 000003f8, 13 brake starts]; what it costs in distance is in §9. The ESP is asked only once the torque demand has run down to
 overrun, at a request of -0.36 to -0.90 m/s² and 0.8 to over 5 s after it crossed zero. Net torque follows the demand (Motor_01) with a lag of 0.32-0.36 s
 in gears 2-4, so at that moment the engine often does not deliver the drag yet. Worst case 194.2 s: request -0.90, measured -0.1 m/s²,
 demand -25 Nm, actual torque -2 Nm net. `TSK_ax_Getriebe` follows ACC_01 without visible lag, so the setpoint is not what is late.
@@ -256,7 +256,7 @@ brake start. The enable then comes within 0.16 s of the car in 9 of 13 starts (t
 is 0.5 s late, two do not trigger within 0.5 s after the car, and one cannot be seeded because the demand was already at its floor. Payload is assumed (400 kg; 0 or 600 kg
 shifts the takeover by +0.34/-0.20 s).
 
-**Root cause of the wait** [code, emu, car]. The enable needs `7c90` = `7c98` - credited engine drag to pass three checks in series: below the curve
+**Why the enable waits** [code, emu, car]. The enable needs `7c90` = `7c98` - credited engine drag to pass three checks in series: below the curve
 `0x80061000`, at or below `0x80043a86` (0) and at or below `0x80043a7a` (-3). Raising the curve alone therefore gains only 0.08 s. The credit is the full
 engine drag at that instant, but the delivered torque (`MO_Mom_m_ex`) follows the target like a filter of about 0.44 s: measured acceleration over 9
 starts follows the delivered torque with 0.05 s shift and the target with 0.40 s. At the takeover call 0.55 m/s² was credited and about 0 delivered.
@@ -271,6 +271,10 @@ brake. Expected side effect: the brake is also requested in gentle slowing that 
 
 Takeover variants with stock cal and the logged car motion kept: request 0.6 m/s² stronger from the zero crossing 0.52 s earlier, 0.35 s lead on a
 falling request 0.40 s earlier.
+
+**End of a brake phase** [code, car]. While the ESP brakes for TSK (`b296 = 2`) and reports `ESP_Status_Bremsdruck`, the torque demand is capped at `c0001112` =
+drag + `7c9c`, exactly the release threshold of the enable. The enable therefore cannot end before the pressure is gone: in 9 of 9 cases in 6 drives it ended one
+20 ms frame after the flag. The cap also draws down the integrator, so drive torque returns slowly after braking.
 
 **TSK_04 (0x10E), `80137d0c`:** status (`b28d`), `TSK_zul_Regelabw` (`7cc2`), `TSK_ax_Getriebe` (`7c92`),
 `TSK_Wunsch_Uebersetz` (`7d06`).
@@ -290,3 +294,37 @@ enabling it switches the TSK_02 hold relay off.
 - Identity of the stored-fault inputs `a9d7`, `aa2c`, `aa6f`, `a9ed`, `aa30`, `aa4e`.
 - Exact conditions of diagnoses 290 and 291.
 - Brake-light and voltage inputs `a7bb`, `a7bd` and `b7f0` (used by the monitor) are not traced to a pin.
+
+## 9. The whole loop as a model: request to vehicle speed
+
+`../model/long_model.py` closes the loop: it gets the state at one moment and the ACC_01 request, and computes speed from there without further log data.
+Parameters are in `../model/params.json`; `../model/extract.py` prepares the logs. Tested on 10 drives, each predicted with parameters fitted on
+other drives, up to 52 km/h and down to standstill. The structure was developed while looking at the same drives, so a new drive is the final test.
+
+| ahead | rms | median | 90 % within | rms if the car followed the request exactly |
+|---|---|---|---|---|
+| 2 s | 0.66 km/h | 0.31 | 1.06 | 1.26 |
+| 5 s | 1.06 km/h | 0.48 | 1.69 | 2.15 |
+| 8 s | 1.15 km/h | 0.43 | 1.96 | 2.59 |
+
+| stage | law | source |
+|---|---|---|
+| setpoint | request after 60 ms | car |
+| measured acceleration | speed difference over 0.2 s, then 0.3 s filter: about 0.4 s old | emu |
+| controller | demand = 0.174 x mass x setpoint + 39 + 24 x error + integral of 190 x error per s (units of about 2 Nm at the wheels, error in m/s²). Slope is **not** fed forward (`0x80043dd6` = 1 selects `7cfc`), the integrator has to learn it | code, emu |
+| brake enable | §8 | code, emu, car |
+| engine | first-order, about 0.3 s plus 0.08 s | car |
+| gearbox | down 5-4 at 33, 4-3 at 25, 3-2 at 17 km/h; the ratio changes about 1 s after `GE_Zielgang`; converter open mostly in 1st and 2nd | car |
+| driveline, road | 0.63 of the engine force arrives when driving, 1.08 on overrun; 0.16 m/s² rolling | car |
+| brake above 20 km/h (TSK_02) | about 0.3 s without effect, then integral only with a 0.1 m/s² dead band | ESP code (emu), car |
+| brake below 20 km/h (EPB_01) | the relay starts it at 20 km/h on a negative request and ends it at zero; direct feed-forward, gain about 0.9 | ESP code (emu), car |
+
+**What matters for speed.** Removing the integrator from the model raises the 8 s error several times over; engine lag and brake build-up come next. The engine
+drag credit (§8) moves the brake call but hardly changes speed.
+
+**Takeover at 198 s, model with parameters from the other drives.** The car went 9.3 m further from 190.2 to 198.0 s than exact tracking of the request. Made ideal
+one at a time, the stages save: ESP brake build-up on TSK_02 2.3 m, engine lag 1.5 m, drag credit 0.6 m, handover at 20 km/h 0.4 m; all together 4.4 m. The
+rest is not split up: the controller itself and model error. The model ends at 4.8 km/h, the car at 8.6 km/h; it underestimates the braking shortfall and
+the handover dip at strong requests.
+
+**Not covered.** Slope changes during the prediction, bumps, the 2-3 upshift point (22-34 km/h, varies), and driving above 52 km/h.

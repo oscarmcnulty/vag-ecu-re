@@ -92,9 +92,14 @@ reaches `ECD_Fehler`, what the two flags are and the cycle time are not traced.
 A refused brake request below 15 km/h therefore shows only as `ECD_nicht_verfuegbar` = 1 together with `ESP_Verz_TSK_aktiv` = 0. What the
 engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
 
-**TSK_02 response** [car, route 000003f8]. `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms. The deceleration then needs about 1 s or more to reach
-the request, which starts as a step (13 starts). After the first second the lag is 0.12 s with gain 0.90, against 0.16 s and 0.98 for EPB_01 below 15 km/h,
-so the ESP is not slower on TSK_02. Most of the brake delay arises before the enable, in the engine (`../../../simos85/maps/acc_flow.md` §8).
+**TSK_02 and EPB_01 are controlled differently** [emu, `0x57044`; car]. EPB_01 gets most of its brake level at once from the request (343 counts for
+-1.5 m/s²) plus an integral part. TSK_02 has no direct part: the output starts at 0 and integrates the shortfall, and a shortfall of 0.1 m/s² does
+nothing. The integral is limited to about 220 counts above the measured level `0x403df0`, which must be fed back in the emulation; left at 0 it looks like a fixed ceiling.
+Logged stops run through this code give an output that correlates 0.89 with the measured brake deceleration (4 stops, 10 ms call period assumed).
+
+On the car `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms and nothing happens for about 0.3 s. A steady request is then met to within 0.09-0.17 m/s²
+(car's sensor). While the request is still growing the car stays behind: in the takeover (route 000003f8, about -0.5 m/s³) by 0.35-0.6 m/s² above 20 km/h.
+The effect on speed and distance is in `../../../simos85/maps/acc_flow.md` §9.
 
 **EPB_01 starting while TSK_02 brakes gives a dip** [car, route 000003f8]. The relay starts EPB_01 at 20 km/h. With about -1.5 to -2.1 m/s²
 requested, the deceleration falls within 0.3 s (1.84 -> 1.22, 2.25 -> 1.38, 1.56 -> 1.31 m/s² on the ESP sensor) and needs 0.7-1.0 s

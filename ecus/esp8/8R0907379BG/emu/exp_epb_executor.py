@@ -8,7 +8,7 @@
   chain: arbiter output -> axle split -> wheel pressure -> valves/pump -> volume estimator -> measured brake level
 Seeded by hand (not produced by emulated code): mode bytes, vehicle accel and speeds, standstill flags. Sections 1-8
 also seed the brake level; section 9 lets the firmware estimate it and measure the acceleration (0x1194c).
-usage: exp_epb_executor.py [main] [chain] [shortfall_rate] [acc10]     (default: all)
+usage: exp_epb_executor.py [main] [chain] [shortfall_rate] [acc10] [handover]     (default: all)
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -461,8 +461,25 @@ def acc10():
         print(f"  prefill bit from cycle 40 while {'braking' if ch else 'idle'}: wheel requests {e.uc.mem_read(0x407c10, 4).hex()}, pump target before/after {seen[39]}/{max(seen[40:])}, deceleration {c.acc:.2f}")
 
 
+def _handover(a):
+    strength, lead = a; c = Chain(20.); c.vw = 25.; e = c.e; acc = [0.]; o = []
+    def plant(f): acc[0] += (-strength * f / K - acc[0]) * .1; return acc[0]
+    for i in range(110):
+        c.cycle(-1.6, None if i < 65 - lead else -1.4 if i < 65 else -1.63, plant); o.append((acc[0], e.rds(0x403a76), e.rds(0x403a64)))
+        if i == 65: flags = e.rd(0x403ba6, 1) & 0x10, e.rd(0x403ba3, 1) & 0x40
+    return (f"  real brakes {strength:.2f} x assumed, EPB_01 {'weaker than TSK_02 for %d cycle(s) first' % lead if lead else 'stronger at once':40s}: "
+            f"{o[64][0]:.2f} -> 0.1/0.3/0.8 s {o[70][0]:.2f} {o[80][0]:.2f} {o[105][0]:.2f} m/s2, output {o[64][1]} -> {o[65][1]}, integral part {o[64][2]} -> {o[65][2]},"
+            f" {'reset' if flags[0] else ''}{'start from present level' if flags[1] else ''}")
+
+
+def handover():
+    print("[12] TSK_02 -> EPB_01 at -1.6 m/s2 when the real brakes are weaker or stronger than the ESP assumes")
+    from multiprocessing import Pool
+    with Pool(min(6, os.cpu_count() or 1)) as p: print("\n".join(p.map(_handover, [(.6, 0), (.75, 0), (1., 0), (1.25, 0), (.75, 1), (1.25, 1)], 1)))
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         for n in sys.argv[1:]: globals()[n]()
     else:
-        main(); chain(); shortfall_rate(); acc10()
+        main(); chain(); shortfall_rate(); acc10(); handover()

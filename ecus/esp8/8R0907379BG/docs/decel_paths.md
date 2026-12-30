@@ -114,22 +114,48 @@ The effect on speed and distance is in `../../../simos85/maps/acc_flow.md` §9.
 falls from 1.49 to 1.22 m/s², starting about 100 ms after the switch, and takes 0.7-1.0 s to recover although both requests stay equal. Steady TSK_02 braking above 20 km/h does not show
 this (34 windows: 0.06 stronger, sd 0.13). Engine torque changes by about 1 Nm, the gear stays, and the converter opens only 0.7-0.9 s later, so the brakes lose the force, not the drivetrain.
 
-| brake force before the switch | n | change on the car | change in the emulated ESP |
+| brake force before the switch | n | change on the car | emulated ESP with brakes as strong as it assumes |
 |---|---|---|---|
 | below 0.5 m/s² | 14 | 0.00 | 0.20 stronger |
 | 0.5-1.05 m/s² | 8 | 0.09 stronger | 0.24 stronger |
 | above 1.05 m/s² | 6 | **0.33 weaker** | 0.14 stronger |
 
-What it is not:
-- **Not missing overlap** [car, emu]. TSK_02 stays requested for 0.5-2 s after EPB_01 starts. The requests are never added: the stronger one wins, and EPB_01 wins in the next cycle.
-  Starting EPB_01 at 20, 17 or 15.5 km/h makes no difference in emulation. An EPB_01 request that is 0.1 weaker only moves the switch to 15 km/h, where TSK_02 ends. Without
-  overlap (EPB_01 from 14 km/h) braking falls to about zero for 0.3 s.
-- **Not a curve at 20 km/h** [emu]. The same handover gives identical braking, pump target and circuit mode from 16 to 40 km/h.
+**Cause: EPB_01 does not take over what the TSK_02 integrator has learned** [code, emu, car]. Both requests use the same controller `0x57044` and the same integrator `0x403a48`, but with
+different settings:
 
-What changes at the switch [emu]: with TSK_02 the pump keeps running (target at least 300) and the circuits are in mode 5 (+0xce). With EPB_01 they go to mode 14 within 40 ms, and the
-pump stops as soon as the estimate reaches the target. The commanded pressure and the ESP's estimate stay the same. **Likely cause, not proven**: the real pressure is higher while the pump pushes
-fluid through the regulating valve and drops when that flow ends, which the estimate does not contain. No CAN signal shows the wheel pressure, so the logs cannot confirm it. The recovery is
-slow because EPB_01 corrects a shortfall of 0.4 m/s² at 0.40 m/s³, TSK_02 at 1.04 (table above).
+| | TSK_02 | EPB_01 |
+|---|---|---|
+| direct part, request x 231 counts per m/s² (`0x403a60`) | off | on |
+| proportional gain (`0x403aa8`) | 193 | 161 |
+| integral gain (`0x403aa6`) | 22 | 8 |
+| steady braking comes from | the integrator, so it contains whatever this car, slope and brake temperature need | the assumed 231 counts per m/s²; the integrator only corrects slowly |
+
+In the first cycle of EPB_01 the requester `0x5d0f8` chooses how the controller starts (`0x5d4cc`-`0x5d516`):
+
+| EPB_01 in the cycle before | bit set | integrator |
+|---|---|---|
+| not requested | `0x403ba6` bit 4 | **set to 0**: output = direct part only |
+| already requested while another request won | `0x403ba3` bit 6 | set so that the output continues from the present brake level `0x403df0` |
+
+On the car EPB_01 starts equal to or up to 0.05 m/s² stronger than TSK_02 (its steps are coarser, and equal goes to EPB_01), wins at once and always gets the first case. The braking then jumps to the assumed
+value: weaker if TSK_02 had needed more, stronger if it had needed less. The recovery is slow because of the small integral gain.
+
+Emulated at -1.6 m/s² (`exp_epb_executor.py handover`), real brakes 0.75 x the assumed strength: 1.60 -> 1.24 m/s², output 461 -> 386. If EPB_01 is requested weaker than TSK_02 for one cycle first: 1.60 -> 1.58.
+With brakes 1.25 x as strong the same reset makes the car brake harder (1.59 -> 1.83).
+
+Checked on the car: the controller replayed with the logged speed gives the output step at each handover. It agrees with the measured change (22 handovers, correlation 0.80; among the 12 with the same
+-0.5 m/s² request 0.79, chance 0.001), though the replay exaggerates the size. In closed loop, 16 handovers, the brake strength decides:
+
+| real / assumed brake strength | firm, simulated (car -0.17) | gentle, simulated (car -0.01) | correlation | mean error while EPB_01 brakes |
+|---|---|---|---|---|
+| 1.00 | +0.22 | +0.14 | 0.54 | -0.41 |
+| 0.75 | +0.04 | +0.07 | 0.84 | -0.21 |
+| 0.60 | **-0.13** | **0.02** | 0.87 | -0.07 |
+
+So the brakes give about 0.6 of what the ESP assumes. This figure includes errors of the coasting model. The case "requested weaker first" is emulated only; no log contains it.
+
+More overlap alone does not help: the requests are never added, the stronger one wins. The speed does not matter either: the handover is identical from 16 to 40 km/h [emu]. The pump stops and the circuits go from
+mode 5 to 14 at the switch (+0xce); with a carried-over level this happens without a drop.
 
 ## 3a. The whole chain in closed loop [emu]
 `emu/exp_epb_executor.py chain` runs everything from the received value to the estimated brake force in firmware code, including the ESP's own acceleration measurement.
@@ -156,6 +182,7 @@ the logged deceleration just before braking.
 | TSK_02 | 0.86 | 0.23 m/s² | -0.06 | 0.75 | 0.32 m/s² |
 | EPB_01 | 0.89 | 0.34 m/s² | -0.22 | 0.90 | 0.30 m/s² |
 
+These figures assume brakes exactly as strong as the ESP does; about 0.6 fits the car better (§3) and removes most of the excess with EPB_01.
 For TSK_02 the simulation is better than assuming that the car follows the request. For EPB_01 it is not: it brakes 0.22 m/s² too much. The simulated speed error grows to
 0.7 / 1.4 / 2.3 km/h rms after 1 / 2 / 3 s, mostly too slow (mean -0.6 / -0.9 / -1.4). Not separated: coasting model, force scale, and the simple vehicle and pump.
 

@@ -298,3 +298,5 @@ address,name,type,comment,source
 0x000398c8,acc10_partial_lock_timer,FUNCTION,"Lock timer after ACC_10 partial braking: 1000 cycles = 20 s, restarted by a refused request.",re-trace
 0x0008e850,acc10_arm_conditions,FUNCTION,"Arms the ACC_10 requesters (permission bits 0x407512): speed below 0x261 = 38 km/h and no request present yet.",re-trace
 0x0006274c,acc10_prefill,FUNCTION,"ACC_10 AWV1_Anf_Prefill (0x405530 bit29): short pump run from idle, output 0x407c10; ignored while braking on request.",re-trace
+0x00403a48,decel_ctrl_integrator,LABEL,"Integrator of the deceleration controller 0x57044, shared by all requests. EPB_01 resets it on a direct start (0x403ba6 bit4).",re-trace
+0x00403ba3,epb_req_ctrl_flags,LABEL,"EPB_01 controller options; bit6 = start from the present brake level 0x403df0. Set by 0x5d0f8 only if EPB_01 was already requested while another request won.",re-trace

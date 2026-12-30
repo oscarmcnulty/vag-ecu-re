@@ -256,10 +256,21 @@ brake start. The enable then comes within 0.16 s of the car in 9 of 13 starts (t
 is 0.5 s late, two do not trigger within 0.5 s after the car, and one cannot be seeded because the demand was already at its floor. Payload is assumed (400 kg; 0 or 600 kg
 shifts the takeover by +0.34/-0.20 s).
 
-Approximate request at the enable in the 9 matching starts: drag 0.22-0.55 m/s² (largest in low gears), road load 0.01-0.11, threshold and remainder
-0.12-0.23, I between -0.17 and +0.10. In the takeover I still held about 190 units (0.5 m/s²) of drive torque when the request crossed zero; without I the
-enable would come only about 0.16 s earlier. Variants of the takeover, with the logged car motion kept: curve raised by 100 or by 200 counts 0.08 s
-earlier (both), request 0.6 m/s² stronger from the zero crossing 0.52 s earlier, 0.35 s lead on a falling request 0.40 s earlier.
+**Root cause of the wait** [code, emu, car]. The enable needs `7c90` = `7c98` - credited engine drag to pass three checks in series: below the curve
+`0x80061000`, at or below `0x80043a86` (0) and at or below `0x80043a7a` (-3). Raising the curve alone therefore gains only 0.08 s. The credit is the full
+engine drag at that instant, but the delivered torque (`MO_Mom_m_ex`) follows the target like a filter of about 0.44 s: measured acceleration over 9
+starts follows the delivered torque with 0.05 s shift and the target with 0.40 s. At the takeover call 0.55 m/s² was credited and about 0 delivered.
+The code that filters the torque (`7700` follows `7a68`, `80115a12`/`80115340`) is read, not emulated.
+
+Takeover, 0.90 s from the request crossing zero to the call: drag credit 0.46 s, stored I 0.34 s, road load 0.10 s (removed in that order, calculated
+from the matching replay).
+
+The credit is limited by curve `0x8006192c` (5 points over speed, stock -5000 = no limit; read only by `8013c5d4`). Replayed with the curve at 0 the call
+comes 0.40, 0.44 and 0.42 s earlier (starts at 194.2, 349.3 and 531.9 s), once, without dropping out. The engine torque still runs down to full drag, now together with the
+brake. Expected side effect: the brake is also requested in gentle slowing that engine drag alone would cover. Not driven.
+
+Takeover variants with stock cal and the logged car motion kept: request 0.6 m/s² stronger from the zero crossing 0.52 s earlier, 0.35 s lead on a
+falling request 0.40 s earlier.
 
 **TSK_04 (0x10E), `80137d0c`:** status (`b28d`), `TSK_zul_Regelabw` (`7cc2`), `TSK_ax_Getriebe` (`7c92`),
 `TSK_Wunsch_Uebersetz` (`7d06`).

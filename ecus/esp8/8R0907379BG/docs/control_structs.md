@@ -42,19 +42,26 @@ Winning **type byte** is written separately to `ecd_mode` (0x405aba).
 6×s16. `ecd_emergency_pressure` sets all six = the mode 4 request value (flat). `ecd_decel_pressure_calc`
 fills a ramp (default 300/300/500/2100/3200/8000). Consumed via `ecd_ctrl_struct+8`.
 
-## ECD status struct (param_1 of `ecd_prefill_gate` 0x6f5b8 and the executors)
+## Brake circuit struct @0x4021d0 and 0x4023b0
 | off | field | notes |
 |---|---|---|
-| +0x3c | `v_ref` | vehicle speed (0.125 km/h); <0x28=5km/h checks |
-| +0x46 | `demand_front?` | >0 ⇒ active |
-| +0x4e | `demand_rear?` | |
-| +0x5a | `signed_gate` | <0 branch in pipeline |
-| +0x9e | `mode_sub` | |
-| +0xc0 | `press_meas?` | <10 ⇒ skip |
-| +0xc6 | `counter` | <0x3c gate |
-| +0x11c/+0x11e/+0x120/+0x122 | `wheel_press_demand[]` | per-wheel pressure demand |
-| +0x14c | `mode` | 0/1/2 |
-| +0xd0 | `prefill_cmd` | 0x14 pre-charge / 0 (set by ecd_prefill_gate) |
+| +0xa8 | `pressure_target` | larger target of the two wheels |
+| +0xce | `mode` | 0x13 = off |
+| +0xd0, +0xc0 | not known | 0x14 or 0, set by `0x6f5b8` and copied to +0xc0 |
+| +0xd2 | `fluid_demand` | input of the pump speed curve |
+| +0xf2 | `pumped_volume` | per estimator run |
+| +0x1a6 | `pressure_estimate` | |
+| +0x1c8, +0x1cc | wheel struct pointers | |
+
+## Wheel struct @0x400830, 0x401418 (front), 0x401a0c, 0x400e24 (rear), 0x5f4 bytes
+| off | field | notes |
+|---|---|---|
+| +0x322 | `pressure_target` | 65.36 counts/bar |
+| +0x32a, +0x336, +0x338 | valve current, mode, step | step 12 = full build |
+| +0x35e, +0x364 | estimated volume, pressure | working values +0x3a0, +0x3a6 |
+| +0x534, +0x562 | driver brake force | from `0x5ed78` |
+| +0x5aa, +0x5b0 | estimated brake force | working value, copy for the controller task |
+| +0x5d8 | brake force demand | from the axle split |
 
 ## EPB_01 state struct @0x407fba (`epb_brake_state_machine` 0x5d0f8)
 | off | field | notes |

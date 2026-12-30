@@ -46,11 +46,11 @@ ways — firmware fingerprint and TI datasheet/reference-guide cross-check.
   | 0xFFF7E400 | **HECC1 mailbox RAM** (32×16-byte mailboxes) | ctrl-sel 1 in `rx_mailbox_resolver` |
   | 0xFFF7EA00 | **HECC2 control regs** | `hecc_module_b` (was `flexcan_module_b`) — the vehicle/diag bus |
   | 0xFFF7E600 | **HECC2 mailbox RAM** | ctrl-sel 2; diag mailbox lives here |
-  | 0xFFF7D400 | **SPI2** (stock B1M frame) — firmware uses as ESC valve-bank/wheel-channel | `esc_valve_mmio` |
-  | 0xFFF7D500 | **I2C5** (stock B1M frame) — firmware uses as ESC valve-bank/wheel-channel | `periph_i2c5_valve` |
-  | 0xFFF7D600 | **RESERVED** (stock B1M frame) — firmware uses as ESC valve-bank/wheel-channel | `periph_rsvd_d600_valve` |
-  | 0xFFF7EC00 | **GIO** (stock B1M frame) — firmware uses for ESC valve-enable/driver GPIO | `periph_gio` |
-  | 0xFFF7F000 (0xF0A0) | **MibADC** (stock B1M frame) — firmware pump/motor sub-reg @0xF0A0 | `periph_mibadc` |
+  | 0xFFF7D400 | **SPI2** (stock B1M frame) — SPI port | `periph_spi2` |
+  | 0xFFF7D500 | **I2C5** (stock B1M frame) — driven as an SPI port by this firmware | `periph_spi_d500` |
+  | 0xFFF7D600 | **RESERVED** (stock B1M frame) — driven as an SPI port by this firmware | `periph_spi_d600` |
+  | 0xFFF7EC00 | **GIO** (stock B1M frame) — general I/O | `periph_gio` |
+  | 0xFFF7F000 (0xF0A0) | **MibADC** (stock B1M frame) — A/D converter; 0xF0A0 is a register inside it | `periph_mibadc` |
   | 0xFFF7F400 | **SCI1** (stock B1M frame) — firmware writes config bytes (+0x2f/0x33/0x37) | `periph_sci1` |
   | 0xFFF7F800 | **SPI1** | `periph_spi1` |
   | 0xFFF7FC00 | **HET** (high-end timer) | `periph_het` |
@@ -58,15 +58,11 @@ ways — firmware fingerprint and TI datasheet/reference-guide cross-check.
   The CAN cell is **TI HECC** (the old `flexcan_*` symbol names were wrong — HECC uses memory-mapped
   16-byte mailboxes + the CANTA/CANRMP/CANRML control regs our ISR polls; it is NOT Freescale FlexCAN
   and NOT D_CAN). Clock: external **15.000 MHz crystal** (Kinseki, on teardown photo) → internal PLL.
-- **CORRECTION 2026-10-11 (verified against the SM470R1B1M-HT datasheet SPNS155I, Table 8-7):** the HECC1/
-  HECC2 control + mailbox-RAM frames above match the datasheet **exactly** (4/4). But the ESC actuator
-  frames were previously mislabeled as dedicated "valve/pump" peripherals — in the stock B1M map they are
-  **SPI2 (0xD400), I2C5 (0xD500), RESERVED (0xD600), GIO (0xEC00), MibADC (0xF000), SCI1 (0xF400)**. The
-  firmware drives valve/pump hardware **through** these frames, i.e. they are repurposed by the Bosch-custom
-  mask (or wired to external driver ICs), not stock-function peripherals. See the custom-mask note below.
+- The HECC1/HECC2 control and mailbox frames match the SM470R1B1M-HT datasheet (SPNS155I, Table 8-7) exactly (4/4). 0xD500 (I2C5) and 0xD600 (reserved) differ: the firmware
+  drives them with the same SPI driver and register layout as SPI2 and SPI1 (`0x8fcb8`, `0x7d2a8`). None of these frames is a dedicated valve or pump peripheral.
 - **CUSTOM-MASK / PART# caveat (2026-10-11):** this is a Bosch-custom derivative on the TMS470R1x BE
-  platform, **not a bone-stock catalog B1M**. Evidence: (1) the ESC actuators sit in stock SPI2/I2C5/GIO/
-  SCI1/MibADC/reserved frames (above); (2) the firmware flat-addresses flash content **past the 1 MB B1M
+  platform, **not a bone-stock catalog B1M**. Evidence: (1) SPI ports sit where the stock part has
+  I2C5 and a reserved frame (above); (2) the firmware flat-addresses flash content **past the 1 MB B1M
   limit** — SEG2 executable code to file 0x10a000, the signed CAL block to 0x133be9, and main-code pointers
   reaching 0x1312d0 (~1.22 MB). No standard TMS470R1x exceeds 1 MB, so either external memory is mapped on
   the expansion bus (CS[5]/CS[6]) or the die carries extended flash. Consequence for the die teardown: the

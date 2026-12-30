@@ -20,8 +20,10 @@ install unicorn capstone`.
    car uses 0x11, fixed at compile time.
 
 5. **CAN brake requests** (`exp_epb_executor.py`, correct flash base): EPB_01 and TSK_02 from received value to arbiter winner, the
-   15 km/h cut-off of TSK_02, the standstill-hold level, the hold limit and the pump speed map. Results in `decel_paths.md`.
+   15 km/h cut-off of TSK_02, the standstill-hold level, the hold limit, the pump speed map
+   and the whole chain in closed loop up to the estimated brake force. Results in `decel_paths.md`.
 
 ## Limits
 - `Emu` loads the image at 0, so code that dereferences flash pointers reads the wrong bytes. Use `EmuTrue` for calibration or tables.
-- The bootloader is not in the image. A full start-up cannot be emulated, so peripherals and the valve drivers' set-up are not covered.
+- The bootloader and the start values of the RAM are not in the image. A full start-up cannot be emulated, so peripherals are not covered. Values that only the start-up sets read 0:
+  the lengths of the two TSK_02 gain curves (`0x403a8c`, `0x403a98`) must be seeded with 9, or the TSK_02 controller gets wrong gains.

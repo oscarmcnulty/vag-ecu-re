@@ -311,7 +311,7 @@ Phases in which the ESP has already released the brake (hold limit, `decel_paths
 | engine | first-order, about 0.3 s plus 0.08 s | car |
 | gearbox | down 5-4 at 33, 4-3 at 25, 3-2 at 17 km/h; the ratio changes about 1 s after `GE_Zielgang`; converter open mostly in 1st and 2nd | car |
 | driveline, road | 0.63 of the engine force arrives when driving, 1.08 on overrun; 0.16 m/s² rolling | car |
-| brake above 20 km/h (TSK_02) | about 0.3 s without effect, then integral only with a 0.1 m/s² dead band | ESP code (emu), car |
+| brake above 20 km/h (TSK_02) | about 0.3 s without effect, then integral only, with a dead band when it brakes too little (model 0.1 m/s², ESP code 0.22; the exact ESP law gives the same score, 1.28 km/h at 8 s) | ESP code (emu), car |
 | brake below 20 km/h (EPB_01) | the relay starts it at 20 km/h on a negative request and ends it at zero; direct feed-forward, gain about 0.9; grows by at most about 0.5 m/s³ (slow pump map, fitted 0.4-0.7) | ESP code (emu), car |
 
 **What matters for speed.** Removing the integrator from the model raises the 8 s error several times over; engine lag and brake build-up come next. The engine

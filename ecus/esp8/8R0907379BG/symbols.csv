@@ -10,10 +10,10 @@ address,name,type,comment,source
 0x00403ec2,veh_motion_struct,LABEL,Vehicle-motion struct base (DAT_0000a88c/a890 group). +0x76 = veh_ref_speed (0.125 km/h).,re-trace
 0x00403f38,veh_ref_speed,LABEL,"Vehicle reference speed, signed, 0.125 km/h/bit (veh_motion_struct+0x76). Written by veh_ref_speed_calc.",re-trace
 0x00403f9e,flag_speed_status,LABEL,"Vehicle-speed status flag byte (DAT_0000a890). bit2 = speed-above-threshold hysteresis: SET >25 km/h (0xc8), CLEAR <15 km/h (0x78). Set/cleared in veh_ref_speed_calc @0xd1ac/0xd1b4/0xd238.",re-trace
-0x00400830,wheel_speed_0,LABEL,"Wheel speed array 0 (DAT_0000a8c0 base; +0x2a0 = validity word, bit23).",re-trace
-0x00401418,wheel_speed_1,LABEL,Wheel speed array 1 (DAT_0000a8bc).,re-trace
-0x00401a0c,wheel_speed_2,LABEL,Wheel speed array 2 (DAT_0000a8b8).,re-trace
-0x00400e24,wheel_speed_3,LABEL,Wheel speed array 3 (DAT_0000a8b4).,re-trace
+0x00400830,wheel_struct_0,LABEL,"Wheel struct (0x5f4 bytes): +0x2a0 speed validity word, +0x322 pressure target, +0x364/+0x35e estimated pressure/volume, +0x32a/+0x336/+0x338 valve command, +0x5aa/+0x5b0 estimated brake force, +0x5d8 brake force demand.",re-trace
+0x00401418,wheel_struct_1,LABEL,"Wheel struct (0x5f4 bytes): +0x2a0 speed validity word, +0x322 pressure target, +0x364/+0x35e estimated pressure/volume, +0x32a/+0x336/+0x338 valve command, +0x5aa/+0x5b0 estimated brake force, +0x5d8 brake force demand.",re-trace
+0x00401a0c,wheel_struct_2,LABEL,"Wheel struct (0x5f4 bytes): +0x2a0 speed validity word, +0x322 pressure target, +0x364/+0x35e estimated pressure/volume, +0x32a/+0x336/+0x338 valve command, +0x5aa/+0x5b0 estimated brake force, +0x5d8 brake force demand.",re-trace
+0x00400e24,wheel_struct_3,LABEL,"Wheel struct (0x5f4 bytes): +0x2a0 speed validity word, +0x322 pressure target, +0x364/+0x35e estimated pressure/volume, +0x32a/+0x336/+0x338 valve command, +0x5aa/+0x5b0 estimated brake force, +0x5d8 brake force demand.",re-trace
 0x00405e81,rx_sig_block_405e81,LABEL,Signals 0x405e81-0x405e86 of a received message that is not identified. Not ESP_05.,re-trace
 0x000b33cc,can_msgtab_ptr_b33cc,LABEL,"Flash POINTER value; the table is at .bin offset 0xab3b8. The {0x106,0x86ab} pair seen at offset 0xb33cc is unrelated.",re-trace
 0x000afae0,can_id_array,LABEL,Flat u32 array of all CAN message IDs the ESP handles (message-index -> id). 0x106 @0xafb08.,re-trace
@@ -38,7 +38,7 @@ address,name,type,comment,source
 0x000b1b82,can_id_group_table,DATA,"110 records, stride 6: {u16 0xff00, u16 can_id, u16 group}. Contains 0x117 (group 0x144). Purpose of the group field not yet established.",re-trace
 0x000b2370,can_id_list_b,DATA,"Second flat u32 CAN-id list (~210 entries, ids <=0x7ff), includes 0x117. Distinct from can_id_array at 0xafae0.",re-trace
 0x00403a40,decel_src_comfort,DATA,"Type-2 decel source: all CAN brake requests (TSK_02, EPB_01, ACC_10) after arbiter 0x457c0; becomes ecd_mode 2. Name historical. See docs/decel_paths.md.",re-trace
-0x00088a88,decel_src_comfort_calc,FUNCTION,"Computes decel_src_comfort (0x403a40) from inputs 0x403a80/0x403a86 (raw values), 0x403ab8 (flag bytes) and 0x403a2e (status word), reading the internal measured-decel word 0x40545c and a limit pair +-0x8000/0x7fff. 0x403a86 is also read by ecd_speed_gate (0x846cc).",re-trace
+0x00088a88,decel_src_comfort_calc,FUNCTION,"Forms the type-2 source 0x403a40 from the controller output (0x403a80/0x403a86 inputs, 0x403ab8 flags, 0x403a2e status) and the driver brake pressure 0x40545c. 0x403a86 is also read by ecd_speed_gate (0x846cc).",re-trace
 0x0008e0d0,mem_copy,FUNCTION,"memcpy(dest,src,len) - generic byte copy used throughout the COM signal plumbing.",re-trace
 0x0004c5a8,decel_type4_scale,FUNCTION,Type-4 decel-request scaling/gain stage (uses interp thunk 0x58f94); writes the type4 current value 0x407bac. Upstream of the double-buffer + extrapolation. Part of the deep processing chain between CAN decode and the decel arbitration.,re-trace
 0x00064ce4,com_decel_double_buffer,FUNCTION,"COM double-buffer stage for the decel/ECD signal groups: mem_copy(current,staging,len) per group. Its literal pool IS the staging->current map; the entry (dst 0x403a7c, src 0x403a6c, len 0x10) is what writes 0x403a80/0x403a86, the inputs of decel_src_comfort_calc.",re-trace
@@ -49,14 +49,13 @@ address,name,type,comment,source
 0x00404588,acc10_rx_state,LABEL,ACC_10 (0x117) reception state/buffer (can_msg_cfg_table rec#13 state_ram). Raw ANB frame lands here; ANB_Zielbrems extracted downstream (table-indirect).,re-trace
 0x0004bf3c,anb_decel_request_build,FUNCTION,"Builds the type-4 request (0x407bb4). Arms when wheel_speed_mean 0x4066e0 >= 0x461 = 70 km/h, so it is not a low-speed brake path. Also needs 0x405cac==0x10, 0x4055b4>0xc, 0x4055e4<0x37, 0x405abe in {0,4}. No link from ACC_10 found; purpose not known, name historical. See docs/decel_paths.md.",re-trace
 0x000a15d0,ecd_emergency_dispatch,FUNCTION,"Thin wrapper -> 0x9c788, called by ecd_state_machine when ecd_mode==4.",re-trace
-0x0005ee10,veh_ref_wheel_estimator,FUNCTION,"Per-wheel deceleration/reference estimator. Maintains a 5-tap history shift-register, averages, calls FUN_0005ed78 x4 (per wheel, offsets +0x534/+0x562), clamps at 0x76. Writes the internal measured-deceleration word 0x40545c/0x405460 from the 5-tap wheel-speed history at 0x4053c8 -- a measured internal feedback quantity, NOT a CAN request. (0x405460 != the comfort CAN request 0x405462.)",re-trace
+0x0005ee10,driver_brake_pressure_calc,FUNCTION,"Driver brake pressure: subtracts the offset 0x4021e4 from 5 samples per tick (0x4053e6.., copied by 0x45f20), averages 10, dead band 0x76 (1.8 bar), writes 0x40545c/0x40545e, then 0x5ed78 for each wheel (driver brake force +0x562/+0x534).",re-trace
 0x0008c1e8,decel_mode_state_set,FUNCTION,"Sets the 0x405460 channel value + mode byte (+0xc/+0xd): mode=1 when request active (status flags 0x404bbc nonzero), mode=4 on fault after >0x27 (39) stale ticks, mode=0 idle. Value from a rolling-average block scaled x0x4000>>0x10; threshold 0x310 default (or 0x405460-calib) with -0x83 hysteresis (bit0x40).",re-trace
 0x0009546e,com_pdu_router_9546e,FUNCTION,"AUTOSAR COM PDU handler (message handle<0xd, PDU id 0x3d). Part of the index-driven signal-extraction layer invoked after can_rx_indication -- extracts packed signals from a message's state_ram into per-signal buffers. This is the indirection that hides the CAN-id -> decel-source binding from static xref.",re-trace
 0x00407bb4,decel_src_type4,LABEL,Type-4 decel source written by 0x4bf3c (armed from 70 km/h); becomes ecd_mode 4. Not the ACC_10 path. See docs/decel_paths.md.,re-trace
 0x00403fac,decel_src_type1,LABEL,"Type-1 decel source (raw). Gated by status 0x405dcd[6]==0x10 + enable 0x403fac[7]&0x80. Assembled to slot 0x405a90, tagged type=1.",re-trace
 0x00405a7c,decel_arb_output,LABEL,"decel_req_arbitrate output/scratch struct (DAT_00094b80). +0x10 primary max decel, +0x12 secondary max, +0x36 secondary winning type, +0x37 prev secondary type, +0x39 winner flag, +0x3b flags (bit0x20=secondary-preempt-armed). Winning TYPE byte is written separately to ecd_mode 0x405aba.",re-trace
-0x00400804,decel_frame_counter,LABEL,COM frame counter (DAT read as &3). Drives decel_req_preprocess slew staleness (3-(ctr&3)) AND the decel_req_arbitrate secondary-preempt gate ((ctr&3)==0).,re-trace
-0x00405462,decel_measured_lo,LABEL,"Low half of the internal measured-deceleration word 0x405460, written by veh_ref_wheel_estimator (0x5ee10) and decel_mode_state_set (0x8c1e8). Not a CAN request.",re-trace
+0x00400804,fast_tick_counter,LABEL,"Counts fast control ticks 0..7: incremented at the end of a tick (0x8e7fa), reset and checked in 0x8e6d0. &3 = 0 is the start of a controller cycle; read by 0x7f4ec, 0x94a70, 0x6f8a4 and others.",re-trace
 0x00075f34,anb_decel_jerk_shaper,FUNCTION,"Jerk/rate-limited ANB decel-target shaper. Filters the raw target with coeffs 0xd/0x7f and 0x111, clamps via PTR_FUN_000761bc/DAT_000761c0, writes 0x407906 (the value anb_decel_request_build consumes). FUN_00076152 resets its state when PTR_DAT_000761f0==1.",re-trace
 0x00042a5c,decel_hold_escalation_mgr,FUNCTION,"POST-arbitration request shaper/hold manager. Operates on decel_arb_output (0x405a7c) + ecd_mode neighbourhood (writes 0x405ab8/0x405abb). Reads all four type status bytes -- type1 0x403fb3, type2 0x403a37, type4/ANB 0x407bbb, type5 0x403d7d -- with &4/&2 masks and ESCALATES the active request to a 'type 3' hold state; rate-limits (0x2d/0x7f), clamps 0x500/0x80/0x3ffe.",re-trace
 0x00403d94,ecd_pressure_setpoints,LABEL,"Six y values of the pump speed curve (not pressures), written by ecd_state_machine per mode and substate.",re-trace
@@ -65,7 +64,7 @@ address,name,type,comment,source
 0x00403fb3,decel_type1_status,LABEL,Type-1 request status byte (read by decel_hold_escalation_mgr with &4/&2).,re-trace
 0x00403d7d,decel_type5_status,LABEL,Type-5 request status byte (read by decel_hold_escalation_mgr with &4/&2).,re-trace
 0x000a10d0,ecd_ctrl_struct_init,FUNCTION,"Initializes the ECD control struct 0x403a14: [+0]=6 (slot count), [+8]=setpoint-array ptr (points into the 6-setpoint block), [+0x10]=secondary ptr. Confirms 0x403a14 layout.",re-trace
-0x0006f5b8,ecd_prefill_gate,FUNCTION,"ECD pre-fill/enable gate. Writes the request's +0xd0 field = 0x14 (pre-charge) or 0 based on wheel-pressure demand (+0x11c/+0x11e/+0x120/+0x122), speed (+0x3c), and mode (+0x14c). Runs before the pressure pipeline.",re-trace
+0x0006f5b8,circuit_field_d0_select,FUNCTION,"Sets field +0xd0 of a brake circuit (0x4021d0/0x4023b0) to 0x14 or 0 from its wheel demands, driver pressure 0x4060ee and pump target; +0xd0 is then copied to +0xc0. Purpose of the field not known.",re-trace
 0x00404554,can_msg_state_ram_base,LABEL,"Base of the per-message 4-byte state slots for the 0xa9fc0 config table: state_ram(i) = 0x404554 + 4*i. ACC_10 (rec#13) = 0x404588. Holds per-message status/handle, NOT the frame payload.",re-trace
 0x00403a14,ecd_ctrl_struct,LABEL,"Brake control struct: +0 = 6, +4/+8 = x and y of the pump speed curve, +0xf = pump mode, +0x10..0x12 = pump timing. Read by the pump logic 0x42458. See docs/actuation_and_com.md.",re-trace
 0x00058f94,interp_lookup,FUNCTION,"Kennlinie/curve interpolation lookup helper (x, table_ptr) -> interpolated y. Used pervasively (14x in the pressure stages alone) for accel->pressure/gain maps.",re-trace
@@ -135,19 +134,19 @@ address,name,type,comment,source
 0x0008e298,com_registrar_populate,FUNCTION,"COM registrar (dispatcher case 0xe0): populates objtable[handle] descriptor fields (+0,+4,+0xd bytecount) from a per-signal staging cfg. Companion to com_registrar_alloc 0x89f90 + FUN_000814c2 (case 0xd3).",re-trace
 0x000a7e14,com_config_root,LABEL,"COM config root: records {count<<16, ptr_a, ptr_b} pointing into the mailbox-cfg (0xaea38) + id-array (0xafae0) regions. Counts 2-9 => routing/gateway grouping, NOT the per-message signal list (EPB has ~18 signals, no count matches). Ties the config tables together.",re-trace
 0x000b4600,com_descr_ptr_array,LABEL,"Static per-signal pointer array -> 0xb2xxx descriptor SLOTS (which are ZERO in flash, runtime-filled). The 0xb2000-0xb3480 region is flat signal-ID membership lists (0x226,0x196..), NOT the size/mask descriptor arrays. Per-signal byte-SIZE (bump input) is runtime-assembled via literal-less base pointers -> not statically xref-reachable.",re-trace
-0x0008fcb8,esc_valve_apply_wheel,FUNCTION,Base ESC hydraulic valve driver: selects a wheel by its MMIO channel reg (0xfff7d400/d500/d600 -> wheel cmd struct 0x407344/37c/3b4/3ec) and issues an inlet (chan codes 6/0xe/7/1) + outlet (0xb/0xf/8/2) valve command pair via esc_valve_cmd_encode(0x9cbb4). The per-wheel apply/hold/release valve stage above the solenoid MMIO. Part of the BASE ABS/ESC hydraulic subsystem; the shared hydraulic output stage for the base ABS/ESC loop and the EPB/ANB Fremdbremsung pressure requests.,re-trace
-0x00099cd0,esc_hydraulic_hw_init,FUNCTION,"Base ESC hydraulic HW register setup: programs valve-bank controllers 0xfff7d400/0xfff7d500, pump/motor 0xfff7f0a0, and 0xfff7ec00/0xfff7f400 config regs (valve states 0xf1/0xf3/0xff/0xb/0xc). Reached via esc_actuation_task_step 0xa18ec.",re-trace
-0x0009cbb4,esc_valve_cmd_encode,FUNCTION,"Encodes a valve command word for channel param_1 from spec param_5 into the valve command queue (DAT_0009cc38 mask, DAT_0009cc3c per-channel table). Low level of the base ESC valve driver.",re-trace
-0x000978d4,esc_cmd_slot_alloc,FUNCTION,"Bitmask free-slot allocator for the ESC valve command queue (DAT_000979c0 mask, DAT_000979c4 slot array stride 0x10). Returns slot index or -1.",re-trace
-0x0009ae10,esc_valve_abort_channel,FUNCTION,"Aborts an ESC valve channel by mode (param_1 in {6,7,8,0xb,0xe,0xf} = inlet/outlet channel codes); clears the channel cmd struct, calls FUN_000a1230.",re-trace
-0x0009d208,esc_valve_clear_channel,FUNCTION,Clears an ESC wheel valve-command struct (0x407344/37c/3b4/3ec) + flags for a channel.,re-trace
-0x000a18ec,esc_actuation_task_step,FUNCTION,Base ESC hydraulic actuation task step (indirectly dispatched): drives esc_valve_apply_wheel (0x8fcb8) + esc_hydraulic_hw_init (0x99cd0).,re-trace
-0x0007d2a8,esc_valve_cmd_phase_a,FUNCTION,"Base ESC per-wheel valve command builder (pressure-phase variant of esc_valve_apply_wheel 0x8fcb8): wheel-select via 4 structs 0x407344.., issue inlet/outlet commands.",re-trace
-0x0008047c,esc_valve_cmd_phase_b,FUNCTION,Base ESC per-wheel valve command builder (pressure-phase variant; see esc_valve_apply_wheel 0x8fcb8).,re-trace
-0x0008b1d4,esc_valve_cmd_phase_c,FUNCTION,Base ESC per-wheel valve command builder (pressure-phase variant; see esc_valve_apply_wheel 0x8fcb8).,re-trace
-0x000934d0,esc_valve_load_wheel,FUNCTION,Loads a wheel inlet/outlet valve command from its flags (param_2+3/+7/+0xb/+0x33) via esc_cmd_slot_alloc(0x978d4) + FUN_000a1290; writes wheel valve cmd struct +0x10/+0x14/+0x18.,re-trace
-0x00407344,esc_wheel_valve_cmd,LABEL,"Base ESC per-wheel valve-command structs (4x, stride 0x38: 0x407344/0x40737c/0x4073b4/0x4073ec). Hold inlet/outlet valve pressure+timing; read by esc_valve_apply_wheel (0x8fcb8), flushed to valve MMIO 0xfff7d400/d500/d600.",re-trace
-0xfff7d400,esc_valve_mmio,LABEL,"Stock B1M frame = SPI2 (datasheet SPNS155I Table 8-7, 0xFFF7D400-D4FF); repurposed by the Bosch-custom mask. Base ESC hydraulic valve-bank HW registers (0xfff7d400/d500/d600 wheel channels; pump 0xfff7f0a0). The solenoid/pump actuator the ESC hydraulic pressure path drives (base ABS/ESC + external EPB/ANB Fremdbremsung requests). Init by esc_hydraulic_hw_init (0x99cd0).",re-trace
+0x0008fcb8,spi_dma_transfer_start,FUNCTION,"SPI driver, not a valve driver: (length, tx, rx, callback, port) for SPI1 0xfff7f800, 0xfff7d400, 0xfff7d500, 0xfff7d600. Returns 1 if busy; sets up one receive and one transmit DMA channel (0x9cbb4) and starts them by request line.",re-trace
+0x00099cd0,serial_gio_adc_pin_init,FUNCTION,"Pin and enable setup of GIO 0xfff7ec00, the SPI ports 0xfff7d400/0xfff7d500, SCI1 0xfff7f400 and two bits at 0xfff7f0a0. No valve or pump control.",re-trace
+0x0009cbb4,dma_channel_setup,FUNCTION,"Fills DMA control packet n at 0xfffff800 + 16*n (configuration, source, destination, count) and enables the channel in 0xfffffe94; 2 = channel still enabled.",re-trace
+0x000978d4,dma_channel_alloc,FUNCTION,Takes n free DMA channels from the bit mask 0x4071dc and clears their control packets at 0xfffff800. Returns the channel or -1.,re-trace
+0x0009ae10,spi_dma_transfer_end,FUNCTION,"End of an SPI DMA transfer by request line (6/0xb, 0xe/0xf, 7/8, 1/2 = the four ports): clears the port state and calls the callback.",re-trace
+0x0009d208,spi_port_reset,FUNCTION,Clears the state struct of an SPI port and its DMA/interrupt enable bits.,re-trace
+0x000a18ec,spi_dma_transfer_start_stub,FUNCTION,Bridge to spi_dma_transfer_start (0x8fcb8); called by 0x9dee0 between 0xa1a7c and 0xa1ae0.,re-trace
+0x0007d2a8,spi_transfer_polled,FUNCTION,"SPI exchange without DMA: writes the data register, waits for the receive flag, checks overrun (bit 17), 8- or 16-bit words by the configured length. Arguments: length, tx, rx, callback, port.",re-trace
+0x0008047c,spi_receive_polled,FUNCTION,"As 0x7d2a8, sends zeros and stores what is received.",re-trace
+0x0008b1d4,spi_send_polled,FUNCTION,"As 0x7d2a8, sends only.",re-trace
+0x000934d0,spi_dma_port_init,FUNCTION,Reserves two DMA channels for an SPI port (0x978d4) and stores the addresses of its transmit and receive buffer registers in the port state struct.,re-trace
+0x00407344,spi_port_state,LABEL,"State of the four SPI ports, 0x38 bytes each: 0x407344 SPI1, 0x40737c 0xfff7d400, 0x4073b4 0xfff7d500, 0x4073ec 0xfff7d600. +0 length (busy), +0xc callback, +0x10/+0x14 DMA channels.",re-trace
+0xfff7d400,periph_spi2,LABEL,"SPI2 (datasheet SPNS155I Table 8-7, 0xFFF7D400-D4FF). Used by the SPI driver 0x8fcb8/0x7d2a8.",re-trace
 0x0040553b,anb_freigabe_gate,LABEL,"ANB freigabe/enable gate (bit3), set by anb_signal_conditioning(0x3bf58); an arm precondition in anb_decel_request_build(0x4bf3c).",re-trace
 0x004055b4,anb_quality,LABEL,ANB request quality byte; must be > 0xc for the ANB arm (anb_decel_request_build 0x4bf3c).,re-trace
 0x004055e4,anb_freshness_counter,LABEL,ANB request freshness/stale counter; must be < 0x37 for the ANB arm (anb_decel_request_build 0x4bf3c).,re-trace
@@ -220,14 +219,14 @@ address,name,type,comment,source
 0x004092bc,com_sig_0034_buf,LABEL,COM signal 0x0034 (038c) dest buffer. front-sensor group (ACC_01 0x109 / ACC_10 0x117 / HCA_01 0x126 set; per-signal CAN source is object-table-routed). Consumers: FUN_00095db8.,re-trace
 0x00409431,com_sig_0301_buf,LABEL,COM signal 0x0301 (038c) dest buffer. front-sensor group (ACC_01 0x109 / ACC_10 0x117 / HCA_01 0x126 set; per-signal CAN source is object-table-routed). Consumers: no static readers found (candidate monitor-only/computed-access).,re-trace
 0x0040943d,com_sig_038f_buf,LABEL,"COM signal 0x038f (038c) dest buffer. front-sensor group (ACC_01 0x109 / ACC_10 0x117 / HCA_01 0x126 set; per-signal CAN source is object-table-routed). Consumers: FUN_0001cc34, FUN_0002133c, FUN_00033338, FUN_00040794.",re-trace
-0xfff7d500,periph_i2c5_valve,LABEL,"Stock B1M frame = I2C5 (SM470R1B1M-HT datasheet SPNS155I Table 8-7, 0xFFF7D500-D5FF). Firmware repurposes it as an ESC valve-bank / wheel-channel register (Bosch-custom mask). Written by esc_valve_apply_wheel(0x8fcb8) / esc_hydraulic_hw_init(0x99cd0).",verified
-0xfff7d600,periph_rsvd_d600_valve,LABEL,"Stock B1M frame = RESERVED (datasheet Table 8-7, 0xFFF7D600-D7FF). Firmware repurposes it as an ESC valve-bank / wheel-channel register (Bosch-custom mask). Used by esc_valve_apply_wheel(0x8fcb8).",verified
+0xfff7d500,periph_spi_d500,LABEL,"I2C5 in the stock SM470R1B1M map (datasheet SPNS155I Table 8-7). This firmware drives it with the same SPI driver and register layout as SPI2, so here it is an SPI port.",verified
+0xfff7d600,periph_spi_d600,LABEL,Reserved in the stock SM470R1B1M map (datasheet Table 8-7). This firmware drives it as an SPI port.,verified
 0xfff7e400,hecc1_mailbox_ram,LABEL,"HECC1 mailbox RAM (datasheet Table 8-7, 0xFFF7E400-E5FF; 32x16-byte mailboxes). CAN module A (sensor/chassis bus). ctrl-sel 1 in rx_mailbox_resolver(0x501d4).",verified
 0xfff7e600,hecc2_mailbox_ram,LABEL,"HECC2 mailbox RAM (datasheet Table 8-7, 0xFFF7E600-E7FF). CAN module B (vehicle/diag bus); the UDS diag mailbox (0x6b4/0x6b8) lives here. ctrl-sel 2 in rx_mailbox_resolver(0x501d4).",verified
-0xfff7ec00,periph_gio,LABEL,"GIO general-purpose I/O (datasheet Table 8-7, 0xFFF7EC00-ECFF). Firmware uses it for ESC valve-enable / driver GPIO config: esc_hydraulic_hw_init(0x99cd0) writes +0x24..+0x68.",verified
+0xfff7ec00,periph_gio,LABEL,"GIO general-purpose I/O (datasheet Table 8-7, 0xFFF7EC00-ECFF). Set up in 0x99cd0.",verified
 0xfff7f000,periph_mibadc,LABEL,"MibADC multi-buffered A/D converter (datasheet Table 8-7, 0xFFF7F000-F0FF). Sensor acquisition; the pump/motor sub-register @0xFFF7F0A0 is inside this frame.",verified
-0xfff7f0a0,periph_pump_motor,LABEL,ESC pump/motor driver register (inside the MibADC frame 0xFFF7F000-F0FF per datasheet). Programmed by esc_hydraulic_hw_init(0x99cd0 via DAT_00099d90).,verified
-0xfff7f400,periph_sci1,LABEL,"Stock B1M frame = SCI1 serial comms (datasheet Table 8-7, 0xFFF7F400-F4FF). Firmware writes config bytes (+0x2f/0x33/0x37) in esc_hydraulic_hw_init(0x99cd0) — usage inconsistent with stock SCI, likely repurposed by the Bosch-custom mask.",verified
+0xfff7f0a0,periph_mibadc_f0a0,LABEL,"Register inside the MibADC frame (0xFFF7F000-F0FF, datasheet Table 8-7). 0x99cd0 changes bits 0 and 2. No link to the pump motor found.",verified
+0xfff7f400,periph_sci1,LABEL,"SCI1 serial port (datasheet Table 8-7, 0xFFF7F400-F4FF). Set up in 0x99cd0.",verified
 0xfff7f800,periph_spi1,LABEL,"SPI1 (datasheet Table 8-7, 0xFFF7F800-F8FF). Serial link to an external driver/sensor IC.",verified
 0xfff7fc00,periph_het,LABEL,"HET high-end timer (datasheet Table 8-7, 0xFFF7FC00-FCFF). PWM/timing for actuators.",verified
 0xfffff700,periph_msm,LABEL,"MSM memory security module control registers (datasheet Table 8-7, 0xFFFFF700-F7FF). 128-bit password unlock per zone; see docs/SECURITY_ACCESS.md.",verified
@@ -274,3 +273,25 @@ address,name,type,comment,source
 0x00025184,pump_motor_run,FUNCTION,"Pulse control of the pump motor to pump_speed_target.",re-trace
 0x004060e4,pump_speed_target,LABEL,"Pump speed target, 0 = off, limited to 300-6000 in mode 7.",re-trace
 0x004060cc,pump_mode,LABEL,"Pump mode; 7 = speed from the brake control struct curve.",re-trace
+0x0001194c,measured_brake_level_calc,FUNCTION,Sums the estimated wheel forces to axles 0x403dec/0x403dee and total 0x403de8; level 0x403df0 = total * 0x241 / 1024.,re-trace
+0x00016d8c,wheel_pressure_target_calc,FUNCTION,"Wheel pressure target +0x322 = cal[0] * brake force / 16 (cal[0] 48 front, 91 rear), 65.36 counts/bar.",re-trace
+0x00016e58,circuit_pressure_target_calc,FUNCTION,Circuit target +0xa8 = larger target of its two wheels.,re-trace
+0x000599fc,brake_force_split,FUNCTION,"Splits the total 0x405ab8 between axles (0x87fb4, 0x88040) and wheels (0x9ead4).",re-trace
+0x0007bf64,hydraulic_demand_calc,FUNCTION,Pressure and fluid demand of the two circuits and four wheels from targets and estimates.,re-trace
+0x00086f14,wheel_force_from_pressure,FUNCTION,"Brake force +0x5aa = cal[4] * estimated pressure / 1024 (cal[4] 342 front, 180 rear).",re-trace
+0x00087fb4,axle_split_base,FUNCTION,"Axle shares of the total brake force from calibration +0x4e (front, x 64/65536) and +0x4c (rear, /1024).",re-trace
+0x00088040,axle_split_limit,FUNCTION,"Raises an axle to the minimum that came with the winning request (0x405a82, 0x405a84) and gives the other the rest; fixed 40/60 split only if 0x405b2d bit 7 is clear.",re-trace
+0x0008e6d0,cycle_manager_begin,FUNCTION,"Start of a fast tick: checks that the 2 estimator and 1 controller runs per 4 ticks took place, then copies their results for this cycle (0x94d68: controller output, run modes).",re-trace
+0x0008e7fa,cycle_manager_end,FUNCTION,"End of a fast tick: copies wheel and circuit results for the other tasks on even ticks, increments 0x400804.",re-trace
+0x000902c4,valve_command_select,FUNCTION,"Per wheel build, hold or release command (0x90680 -> 0x6efdc/0x39304/0x6f0c8) and circuit valves. Results: wheel +0x338 step, +0x32a current, +0x336 mode.",re-trace
+0x0009fee4,wheel_pressure_estimator,FUNCTION,Estimates wheel pressures without a sensor: pumped volume -> wheel volume +0x3a0 -> pressure +0x3a6 -> brake force +0x5aa. Runs twice per controller cycle.,re-trace
+0x00400805,estimator_run_counter,LABEL,"Runs of the communication/estimator task in 8 ticks (0xa0276): 8e6d0 expects 2 after 4 ticks and 4 after 8, otherwise error 10.",re-trace
+0x00400806,slow_run_counter,LABEL,"Runs of the controller task in 8 ticks (0xa0ddc): 0x8e6d0 expects 1 after 4 ticks and 2 after 8, otherwise error 0x14.",re-trace
+0x004021d0,brake_circuit_1,LABEL,"Brake circuit struct with wheels 0x400830 and 0x400e24. +0xa8 pressure target, +0xce mode, +0xd2 fluid demand, +0xf2 pumped volume, +0x1a6 pressure. The other circuit is 0x4023b0.",re-trace
+0x004023b0,brake_circuit_2,LABEL,"Brake circuit struct with wheels 0x401a0c and 0x401418, layout as 0x4021d0.",re-trace
+0x00403a8c,tsk_gain_curve_p_len,LABEL,"Length word of a TSK_02 controller gain curve (axis 0xad180, 9 points). Set by the start-up RAM image, which is not in the .sgo.",re-trace
+0x00403a98,tsk_gain_curve_i_len,LABEL,"Length word of the other TSK_02 controller gain curve (axis 0xad180, 9 points); see 0x403a8c.",re-trace
+0x00403df0,brake_level_estimated,LABEL,"Brake level the car has, from the pressure estimator (0x1194c), 231 counts per m/s^2. Limits the integrator of 0x57044.",re-trace
+0x0040545c,driver_brake_pressure,LABEL,"Driver (master cylinder) pressure, 65.36 counts/bar, from 0x5ee10; copied by 0x24964 to 0x4060ee. 0x40545e = the brake force it gives.",re-trace
+0x00405ab8,brake_force_total,LABEL,"Total brake force demand after the typed arbitration, input of the axle split 0x599fc. Same unit as the controller output 0x403a76.",re-trace
+0x00405e01,hydraulic_run_mode,LABEL,"Run mode of the hydraulics: 1 off, 2/3/5 partial, 0x10 normal. Follows the request 0x405c8c after a delay (0x6f8a4).",re-trace

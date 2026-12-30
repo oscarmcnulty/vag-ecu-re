@@ -40,7 +40,7 @@ All three messages use the same static path. No runtime object table is involved
 ## 3. Arbitration and execution [code, emu]
 1. `0x457c0` compares about 12 requesters; the **lowest (most negative) target wins**. Target `0x403ddc`, winner id `0x403e20`.
 2. `0x57044` (`decel_stage_writer`) is the controller: error = measured acceleration `0x403dd0` - target, output `0x403a76`.
-   In steady state it asks for about 130-233 counts per m/s².
+   In steady state it asks for about 230 counts per m/s², the gain the software itself assumes.
 3. `0x64ce4` double-buffers the output and copies the winner id to the ECD substate `0x403e2a`.
 4. `0x7f4ec` -> `0x86798` -> `0x94a70` -> `0x9b7b4`: a second arbitration between four *typed* sources; the largest value wins and its
    type becomes `ecd_mode` (`0x405aba`).
@@ -93,9 +93,18 @@ A refused brake request below 15 km/h therefore shows only as `ECD_nicht_verfueg
 engine makes of it is in `../../../simos85/maps/low_speed_floors.md`.
 
 **TSK_02 and EPB_01 are controlled differently** [emu, `0x57044`; car]. EPB_01 gets most of its brake level at once from the request (343 counts for
--1.5 m/s²) plus an integral part. TSK_02 has no direct part: the output starts at 0 and integrates the shortfall, and a shortfall of 0.1 m/s² does
-nothing. The integral is limited to about 220 counts above the measured level `0x403df0`, which must be fed back in the emulation; left at 0 it looks like a fixed ceiling.
-Logged stops run through this code give an output that correlates 0.89 with the measured brake deceleration (4 stops, 10 ms call period assumed).
+-1.5 m/s²) plus an integral part. TSK_02 has no direct part and only integrates. Change of the output in m/s³ for a constant error:
+
+| error in m/s² (+ = brakes too little) | -0.4 | -0.2 | -0.1 | 0.1 | 0.22 | 0.23 | 0.4 | 1.0 |
+|---|---|---|---|---|---|---|---|---|
+| TSK_02 | -1.11 | -0.60 | -0.30 | 0 | 0 | 0.60 | 1.04 | 2.68 |
+| EPB_01 | -0.40 | -0.18 | -0.11 | 0.11 | 0.22 | 0.25 | 0.40 | 1.00 |
+
+So with TSK_02 the ESP accepts up to 0.22 m/s² too little braking, but reduces any excess. The output may lead the brake level `0x403df0` by about 220 counts
+(about 1 m/s²); beyond that the integrator stops.
+
+**The brake level is not measured** [code, emu]. `0x403df0` comes from the ESP's own estimate of the wheel pressures, which it calculates from pump and valve activity
+(`actuation_and_com.md`). The only pressure input found on this path is the driver's brake pressure (`0x40545c`).
 
 On the car `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms and nothing happens for about 0.3 s. A steady request is then met to within 0.09-0.17 m/s²
 (car's sensor). While the request is still growing the car stays behind: in the takeover (route 000003f8, about -0.5 m/s³) by 0.35-0.6 m/s² above 20 km/h.
@@ -104,7 +113,35 @@ The effect on speed and distance is in `../../../simos85/maps/acc_flow.md` §9.
 **EPB_01 starting while TSK_02 brakes gives a dip** [car, route 000003f8]. The relay starts EPB_01 at 20 km/h. With about -1.5 to -2.1 m/s²
 requested, the deceleration falls within 0.3 s (1.84 -> 1.22, 2.25 -> 1.38, 1.56 -> 1.31 m/s² on the ESP sensor) and needs 0.7-1.0 s
 to recover, although both requests stay equal. The converter opens and the 3-2 shift starts only 0.7-0.9 s after EPB_01,
-so they do not start it. With weak requests (above -1.2) no clear dip is seen. The cause in the arbiter is not traced.
+so they do not start it. With weak requests (above -1.2) no clear dip is seen.
+
+The ESP software does not produce it [emu, whole chain with estimator]. With equal requests from -0.6 to -2.4 m/s² the braking only grows after the switch
+(-1.02 -> -1.08, -2.21 -> -2.26 after 0.2 s), because EPB_01 adds its direct part. A gap between the two requests would give such a dip (100 ms at -2.4: down to -0.92), but
+the logs contain none: in all strong handovers EPB_01 wins in the next cycle, and the replayed brake force does not dip together with the car (correlation -0.25 over
+23 handovers). What remains is outside the emulated part: valves, pump and fluid, a wrong pressure estimate, or the drivetrain.
+
+## 3a. The whole chain in closed loop [emu]
+`emu/exp_epb_executor.py chain` runs everything from the received value to the estimated brake force in firmware code, with a simple vehicle (231 counts per m/s², 50 ms
+lag, no engine) and pump motor (40 ms lag). 18 km/h, request as a step:
+
+| request | half reached after | at 0.4 s | at 0.8 s | at 1.5 s |
+|---|---|---|---|---|
+| TSK_02 -0.5 / -1.0 / -2.0 | 0.32 / 0.30 / 0.30 s | -0.35 / -0.77 / -1.21 | -0.34 / -0.81 / -1.65 | -0.34 / -0.81 / -1.80 |
+| EPB_01 -0.5 / -1.0 / -2.0 | 0.24 / 0.30 / 0.40 s | -0.49 / -0.85 / -1.02 | -0.51 / -1.14 / -2.11 | -0.50 / -1.10 / -2.09 |
+
+TSK_02 stays 0.2 m/s² short, which is its dead band. EPB_01 gets there. The first 0.1 s passes while the pump runs up and the first fluid only closes the gap at the pads.
+
+**Against the car**: 37 logged stops with TSK_02 and 25 with EPB_01, fed with the logged requests, speed and deceleration. Brake deceleration = measured minus modelled coasting.
+
+| | correlation | best delay | scatter | slope | offset |
+|---|---|---|---|---|---|
+| TSK_02 | 0.79 | 0.24 s | 0.28 m/s² | 0.65 | -0.15 m/s² |
+| EPB_01 | 0.88 | 0 | 0.41 m/s² | 0.55 | -0.55 m/s² |
+
+The course over time is right, the absolute level is not: slope and offset are off, most for EPB_01. Whether the coasting model at walking speed or the emulated force scale causes it is not separated.
+
+**Timing** [code; period inferred]. One controller run per 4 fast ticks and 2 estimator runs is enforced by `0x8e6d0`, which reports an error otherwise. The controller alone, replayed on the
+same stops, fits a 20 ms period (scatter 0.28 m/s²) and not 10 ms (0.57), so a fast tick is 5 ms.
 
 ## 4. Response to EPB_01 while moving [car]
 Fit over 66 windows, 216 s, 8 routes, 4-15 km/h, no pedals:
@@ -152,7 +189,7 @@ In state 0x1000 a counter (`0x407fbc`) runs while the standstill bit `0x406723` 
 - On car: 5.76 and 5.72 s after `ESP_01` speed = 0, although braking had been requested for 4.4 and 12.6 s before that. The request
   was constant with a running counter, so the limit is internal to the ABS. `ESP_Anforderung_EPB` = 1 pulses for one frame ~0.19 s before
   release, then `ESP_Verz_EPB_aktiv` and `ESP_Status_Bremsdruck` drop.
-- 250 counts at an assumed 20 ms is 5.0 s; the remaining ~0.7 s is not explained.
+- 250 counts at 20 ms (§3a) is 5.0 s; the remaining ~0.7 s is not explained.
 - Varying the requested value does not extend it [car].
 - Dropping `EPB_Freig_Verzoeg_Anf` resets the counter: 2 ticks are enough [emu]; ~0.3 s worked on car and gave holds of 19-20 s, with
   a ~0.7 m/s² step in the longitudinal sensor for ~0.25 s at each renewal.
@@ -164,11 +201,10 @@ For an indefinite hold, hand over to the parking brake (`autohold_and_standstill
   the four wheels 1:1; its floor is 2.75 and its limit 360 km/h), so the arm condition is **70 km/h**. It is not a deceleration of
   1.12 m/s² and not a low-speed brake path. No link from ACC_10 to it was found; the `anb_*` names are historical.
 - Why ACC_10 braking ended at 15 km/h on car. Its requesters did not engage in emulation because not all inputs are seeded.
-- The unit of the pump speed and fluid demand, and the valve response.
-- **What causes the dip at the EPB_01 takeover.** The controller output does not drop. The pump target does (`actuation_and_com.md`), and the dip grows with the
-  request (correlation 0.57 over 20 handovers), but nearly all strong handovers are in one drive, so this is not proven.
+- What causes the dip at the EPB_01 takeover (§3). It grows with the request (correlation 0.57 over 20 handovers), but nearly all strong handovers are in one drive.
+- How the wheel valve commands reach the solenoids, and how well the pressure estimate matches the real pressure.
 - What puts the state of `0x4059e0` to 1, the second source of `ECD_Fehler`.
 
 ## Reproduce
-`emu/.venv/bin/python emu/exp_epb_executor.py` for §2-§6; `emu/exp_arbitration.py` and `emu/exp_speedgate.py` for §3.
+`emu/.venv/bin/python emu/exp_epb_executor.py` for §2-§6 (add `main`, `chain` or `shortfall_rate` to run one part); `emu/exp_arbitration.py` and `emu/exp_speedgate.py` for §3.
 Struct layouts: `control_structs.md`. Drive data: routes 181, 18c, 34c, 34e, 354-356, 364 (fit), 3df, 3e0, 3e3 (threshold test).

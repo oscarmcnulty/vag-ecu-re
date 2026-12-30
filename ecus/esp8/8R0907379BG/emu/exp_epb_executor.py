@@ -5,8 +5,10 @@
   -> requester (0x5d0f8 EPB_01, 0x44ae4 TSK_02) -> lowest-target arbiter 0x457c0 -> controller 0x57044
   -> double buffer 0x64ce4 -> 0x88a88/0x7f4ec/0x9b7b4 -> ECD 0x633fc
   standstill: 0x5d0f8 -> 0x45060 -> 0x5497c -> hold level generator 0x43228
-Seeded by hand (not produced by emulated code): mode bytes, vehicle accel and speeds, standstill flags, applied and
-measured brake level. So this shows routing, logic and requested levels, not on-car timing or pressure.
+  chain: arbiter output -> axle split -> wheel pressure -> valves/pump -> volume estimator -> measured brake level
+Seeded by hand (not produced by emulated code): mode bytes, vehicle accel and speeds, standstill flags. Sections 1-8
+also seed the brake level; sections 9 and 10 let the firmware estimate it.
+usage: exp_epb_executor.py [main] [chain] [shortfall_rate]     (default: all)
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +40,10 @@ class Rig:
         for i in range(7):
             e.wr(0x405dcd + i, 0x10, 1)
         e.wr(0x403a04, 0x1000, 2)
+        # length of the two TSK_02 gain curves: comes from the start-up RAM image, which the .sgo lacks.
+        # The axis at 0xad180 (flash address) has 9 points. With 0 the gain lookup returns garbage.
+        for a in (0x403a8c, 0x403a98):
+            e.wr(a, 9, 2)
         self.motion(kph=10, accel=0.0)
 
     def motion(self, kph, accel):
@@ -294,5 +300,87 @@ def pump_map():
             print(f"  {name} controller output {out:4d}: {sp}  pulse period/minimum on {[e.rd(0x403a14 + k, 1) for k in (0x10, 0x11, 0x12)]}")
 
 
+WHEELS, CIRCUITS = (0x400830, 0x401418, 0x401a0c, 0x400e24), (0x4021d0, 0x4023b0)
+FAST = (0xa23ec, 0x8e6d0, 0xa1e88, 0xa1a50, 0xa2284, 0xa0694, 0xa194c, 0xa25a4, 0xa06a8, 0xa18fc, 0xa22d4, 0xa22e8, 0x8e7fa)
+K = 231                             # brake force counts per m/s^2
+
+
+class Chain(Rig):
+    """Request to brake force, with the hand-over between tasks done by the cycle manager (0x8e6d0/0x8e7fa): 4 fast
+    ticks and 2 estimator runs per controller run. FAST is the part of task 0x21bac that the brake path needs.
+    Not from firmware: tick 5 ms, pump motor (40 ms lag), run-mode requests of the system monitor ("normal"), vehicle."""
+    def __init__(self, kph):
+        super().__init__()
+        e = self.e; self.kph = kph; self.rpm = self.force = self.acc = 0.
+        assert e.call(0x872cc, (0x11,))[0] == "OK"; e.call(0xa10d0, thumb=True)
+        e.wr(0x405cae, 0x10, 1); self.rx(frame(0, 0))
+        for a, v in ((0x400804, 8), (0x400805, 4), (0x400806, 2)): e.wr(a, v, 1)
+
+    def seed(self):
+        e = self.e; self.speed(self.kph); e.wr(0x40407c, int(self.kph * 8), 2)
+        for a, n in ((0x405d1b, 0x15), (0x405c89, 7), (0x405dcc, 0x10), (0x405dff, 6)): e.uc.mem_write(a, b"\x10" * n)
+        e.wr(0x405df2, 0, 2); e.wr(0x405df4, 0x40, 1); e.wr(0x4060b8, e.rd(0x4060b8) | 0x10000)
+        e.wr(0x407fe6, 10, 1); e.wr(0x407fe8, min(255, int(self.rpm / 36.95)), 1)      # pump voltage
+
+    def cycle(self, tsk=None, epb=None, plant=None):
+        """one controller period; plant(force) -> vehicle acceleration, called after every fast tick"""
+        e = self.e
+        for i in range(4):
+            self.seed()
+            for f in FAST:
+                self.run(f)
+                if f == 0x8e6d0: self.seed()    # it copies the run-mode requests
+            self.rpm += (max(0, e.rds(0x4060e4)) - self.rpm) * .1175
+            if i == 0:
+                self.seed(); e.wr(0x403df0, sum(e.rds(w + 0x5b0) for w in WHEELS) * 0x241 >> 10, 2)
+                e.wr(0x403dd0, int(self.acc * LSB) & 0xffff, 2); self.rx(frame(epb or 0, epb is not None))
+                e.wr(0x408a7a, int((tsk or 0) * LSB) & 0xffff, 2); e.wr(0x408a7d, tsk is not None, 1); e.wr(0x408a7c, 1, 1)
+                self.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044, 0xa0ddc)
+            if i in (0, 2): self.seed(); self.run(0xa1c98, 0xa0276)
+            self.force = sum(e.rds(w + 0x5aa) for w in WHEELS) * 577 / 1024
+            self.acc = plant(self.force)
+
+
+def vehicle():
+    a = [0.]
+    def f(force): a[0] += (-force / K - a[0]) * .1; return a[0]      # 50 ms lag
+    return f
+
+
+def chain():
+    print("[9] closed loop at 18 km/h: request -> controller -> wheel pressure -> pump -> estimator -> vehicle (no engine)")
+    for ch in ("tsk", "epb"):
+        for q in (-0.5, -1.0, -2.0):
+            c = Chain(18.); v = vehicle(); o = []
+            for _ in range(75): c.cycle(**{ch: q}, plant=v); o.append(c.acc)
+            t = next((20 * (i + 1) for i, a in enumerate(o) if a < .5 * q), None)
+            g = c.e.rds; w = WHEELS[0]
+            print(f"  {ch} {q:+.1f}: half after {t} ms, at 0.2/0.4/0.8/1.5 s {[round(o[i], 2) for i in (9, 19, 39, 74)]}, end: output"
+                  f" {g(0x403a76)}, wheel target/estimate {g(w + 0x322)}/{g(w + 0x364)}, pump target {g(0x4060e4)}")
+    for q, gap in ((-0.6, 0), (-1.2, 0), (-2.4, 0), (-2.4, 5)):
+        c = Chain(22.); v = vehicle(); o = []
+        for i in range(100):
+            c.cycle(*((q, None) if i < 60 else (None, None) if i < 60 + gap else (None, q)), v); o.append(c.acc)
+        print(f"  TSK_02 -> EPB_01 at {q}, gap {20 * gap} ms: before {o[59]:.2f}, weakest after {max(o[60:]):.2f}, 0.2/0.8 s after {o[69]:.2f} {o[99]:.2f}")
+
+
+def shortfall_rate():
+    print("[10] change of the controller output in m/s^3 for a constant shortfall (positive = brakes too little)")
+    for ch in ("tsk", "epb"):
+        r = []
+        for d in (-.4, -.2, -.1, .1, .22, .23, .4, 1.):
+            c = Chain(18.); e = c.e; o = []
+            for k in range(60):
+                c.seed(); e.wr(0x403dd0, int((-1. if k < 25 else -2. + d) * LSB) & 0xffff, 2)
+                c.rx(frame(-2. if ch == "epb" else 0, ch == "epb"))
+                e.wr(0x408a7a, int((-2. if ch == "tsk" else 0) * LSB) & 0xffff, 2); e.wr(0x408a7d, ch == "tsk", 1); e.wr(0x408a7c, 1, 1)
+                c.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044); x = e.rds(0x403a76); e.wr(0x403df0, x, 2); c.run(0x64ce4); o.append(x)
+            r.append((d, round((o[-1] - o[-21]) / .4 / K, 2)))
+        print(f"  {ch}: {r}")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1:
+        for n in sys.argv[1:]: globals()[n]()
+    else:
+        main(); chain(); shortfall_rate()

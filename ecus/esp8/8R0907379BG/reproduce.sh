@@ -82,7 +82,7 @@ run 06b_comsig  "$PROJ" "$NAME" -process "$PROG" -noanalysis -scriptPath "$ESP" 
                  -postScript EspDecodeComSignals.java
 say 06b_comsig '^EspDecodeComSignals'
 # 06c: datasheet-driven MMIO aids (SM470R1B1M-HT / TMS470R1x, SPNS155I Table 8-7). Creates the
-# volatile PERIPH block so the periph_*/hecc_*/esc_valve_mmio base labels resolve to real memory,
+# volatile PERIPH block so the periph_*/hecc_*/periph_spi* base labels resolve to real memory,
 # types each literal-pool peripheral-base constant as a pointer (so the decompiler renders
 # base->reg instead of *(DAT_000xxxxx + off)), and labels the ARM exception vectors 0x0..0x1c.
 # Fail-soft: every mutation is try/caught, so a miss never aborts the run. See docs/RE_findings.md.

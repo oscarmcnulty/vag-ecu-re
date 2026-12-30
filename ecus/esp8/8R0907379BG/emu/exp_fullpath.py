@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # Full brake control path under emulation: type-4 (ANB) request -> arbitrate -> state machine
-# -> actuation pipeline. Log ecd_mode, the 6 setpoints, all writes into the pressure region,
-# and ANY unmapped (peripheral/MMIO) access -> discover the actuator boundary.
+# Log ecd_mode, the 6 pump speed setpoints and any unmapped (peripheral/MMIO) access.
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import Emu
@@ -22,13 +21,6 @@ print("1) decel_ctrl_top:", e.call(0x9b7b4), " ecd_mode=0x%x"%e.rd(ECD_MODE,1))
 r = e.call(0x633fc)     # ecd_state_machine
 print("2) ecd_state_machine:", r, " ecd_mode=0x%x"%e.rd(ECD_MODE,1))
 print("   setpoints after SM:", [hex(e.rds(SETP+2*i,2)&0xffff) for i in range(6)])
-
-# actuation pipeline (param1 = ecd_ctrl_struct 0x403a14)
-e.wr(0x403a14, 6, 2)                 # slot_count
-e.wr(0x403a14+8, SETP, 4)            # setpoint ptr
-allw_before=len(e.writes)
-r = e.call(0x9f190, args=(0x403a14,))
-print("3) ecd_actuation_pipeline:", r)
 
 # report writes into the pressure/actuation region + MMIO
 peri = {a:v for a,v in e.mmio.items()}

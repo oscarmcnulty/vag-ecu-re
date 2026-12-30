@@ -52,7 +52,7 @@ All three messages use the same static path. No runtime object table is involved
 | 4 | `0x407bb4` from `0x4bf3c` | internal high-speed function, see §7 |
 | 5 | `0x403d76` | never written on this variant |
 
-5. `0x633fc` (`ecd_state_machine`) picks the pressure profile by mode and substate:
+5. `0x633fc` (`ecd_state_machine`) picks the pump speed profile by mode and substate:
 
 | mode / substate | profile (6 setpoints) | reads the 15 km/h flag |
 |---|---|---|
@@ -70,7 +70,7 @@ cleared intermediates differ in RAM from a run without a request. The request is
 present above 15 km/h, braking starts again. With EPB_01 active at the same time, EPB_01 wins. `0x408400` bit 4 is set from the
 speed alone. Independent of speed, a request stronger than -3.5 m/s² reports event `0x1a7`; the code has a second limit at
 -2.5 m/s² that was not reached in emulation.
-6. `0x9f190` turns the setpoints into wheel-pressure demands (`actuation_and_com.md`).
+6. The setpoints are a pump speed curve; the pump logic evaluates it against the fluid demand (`actuation_and_com.md`).
 
 ### What the ESP reports back in ESP_05 [static, emu]
 The frame is built at `0x201e`-`0x24e2` (task `0x1f12`, checksum `0x5f3be`). It has no "request refused" flag:
@@ -164,7 +164,9 @@ For an indefinite hold, hand over to the parking brake (`autohold_and_standstill
   the four wheels 1:1; its floor is 2.75 and its limit 360 km/h), so the arm condition is **70 km/h**. It is not a deceleration of
   1.12 m/s² and not a low-speed brake path. No link from ACC_10 to it was found; the `anb_*` names are historical.
 - Why ACC_10 braking ended at 15 km/h on car. Its requesters did not engage in emulation because not all inputs are seeded.
-- The meaning and units of the setpoints and timing bytes, and the valve and pump response.
+- The unit of the pump speed and fluid demand, and the valve response.
+- **What causes the dip at the EPB_01 takeover.** The controller output does not drop. The pump target does (`actuation_and_com.md`), and the dip grows with the
+  request (correlation 0.57 over 20 handovers), but nearly all strong handovers are in one drive, so this is not proven.
 - What puts the state of `0x4059e0` to 1, the second source of `ECD_Fehler`.
 
 ## Reproduce

@@ -29,16 +29,16 @@ functions; unproven fields marked `?`.
 | +0x3b | `flags` | bit0x20 = secondary-preempt-armed; bit0x80 = type5 enable |
 Winning **type byte** is written separately to `ecd_mode` (0x405aba).
 
-## `ecd_ctrl_struct` @0x403a14 (init `ecd_ctrl_struct_init` 0xa10d0; consumed `ecd_actuation_pipeline` 0x9f190)
+## `ecd_ctrl_struct` @0x403a14 (init `ecd_ctrl_struct_init` 0xa10d0; consumed by the pump logic, `actuation_and_com.md`)
 | off | type | field | notes |
 |---|---|---|---|
 | +0x0 | u16 | `slot_count` | =6 |
-| +0x8 | ptr | `setpoint_ptr` | → the 6 pressure setpoints (0x403d94) |
-| +0x10 | ptr | `setpoint_ptr2` | secondary/mirror |
-| +0xf..+0x13 | u8 | `phase_timing[]` | e.g. emergency {0x14,10,3,7}; EPB_01 {0x32,7,7} |
-| +0x1a.. | s16 | `phase_pressure[]` | per-phase pressure profile |
+| +0x4 | ptr | `demand_ptr` | → x values: 0, 200, 400, 1200, 2000, 12000 |
+| +0x8 | ptr | `setpoint_ptr` | → y values of the pump speed curve (0x403d94) |
+| +0xf | u8 | `pump_mode` | 7 = speed from the curve |
+| +0x10..+0x12 | u8 | `pump_timing` | pulse period limit, minimum on-times; TSK_02 {20,5,3}, EPB_01 {50,7,7}, mode 4 {20,10,3} |
 
-## `ecd_pressure_setpoints` @0x403d94 — the 6 setpoints
+## `ecd_pressure_setpoints` @0x403d94 — the 6 pump speed values
 6×s16. `ecd_emergency_pressure` sets all six = the mode 4 request value (flat). `ecd_decel_pressure_calc`
 fills a ramp (default 300/300/500/2100/3200/8000). Consumed via `ecd_ctrl_struct+8`.
 

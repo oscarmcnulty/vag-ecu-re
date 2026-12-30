@@ -24,7 +24,7 @@ def load(r):
 DT=.02; IG=np.array([0,409.,270.5,180.3,142.6,109.8,85.,68.,55.])     # turbine rpm per m/s
 KR=.1354766*3.6/3.6
 P0=dict(mc=2150.,kff=.1741,road=38.6,kp=24.,ki=190.,floor=60.,on=-40.,off=7.,tau_e=.30,d_e=.08,d_sp=.06,effp=.715,effn=1.23,conv=.74,roll=.17,aero=.05,M=2150.,
-        fill=.35,tau_b=.1,gb=.92,kb=3.,dead=.1,tau_m=.1,dip=.2,tau_l=.13,gl=.93,tau_r=.2,credit=1.,rmax=16.,t_rel=.8,t_sh=.35,t_sd=.75,td=6.,up2=23.,pth=.15,slope=0.)
+        fill=.35,tau_b=.1,gb=.92,kb=3.,dead=.1,tau_m=.1,dip=.2,tau_l=.13,gl=.93,tau_r=.2,credit=1.,rmax=16.,t_rel=.8,rl=.5,t_sh=.35,t_sd=.75,td=6.,up2=23.,pth=.15,slope=0.)
 def prep(o):
     v=o['ESP_01.ESP_v_Signal']/3.6; t=o['t']; q={}
     q['t']=t;q['v']=v;w=np.ones(9)/9;q['a']=np.gradient(np.convolve(v,w,'same'),t)
@@ -36,6 +36,7 @@ def prep(o):
     for i in range(1,len(v)): y[i]=y[i-1]+DT/(.3+DT)*(x[i]-y[i-1])
     q['am']=y; drv=(o['ESP_05.ESP_Bremsdruck']>3)|((o['brk']>0)&~q['ep'])|(o['gas']>0)|o['gap']
     q['act']=(o['TSK_04.TSK_Status_GRA_ACC_02']==1)&~drv&(q['D']<900)&(q['T']<900); q['act2']=~drv&(q['D']<900)&(q['T']<900)&q['lng']&(q['st1']|(q['ep']&~q['aon'])|(q['aon']&(np.convolve(q['st1'],np.ones(15),'same')>0))); q['pitch']=np.nan_to_num(o.get('pitch',0*v)); q['ps']=np.convolve(q['pitch'],np.ones(25)/25,'same')
+    vz=o['ESP_05.ESP_Verz_EPB_aktiv']>0; q['act2']&=~((np.convolve(q['ep'],np.ones(35))[:len(vz)]>=35)&~vz)  # not after the ESP has released (hold limit)
     return q
 def force(D,L,v,g,nt,n,p,ig=None):
     F=(D-L)*(IG[g] if ig is None else ig)*2*np.pi/60/p['M']; sr=np.clip(nt/np.maximum(n,1),0,1.1)
@@ -73,7 +74,8 @@ def run(q,i0,N,p,req=None,dist=None,gear=False,slope=0.):
         new=ep&~epo&(ab<-.5); ab=np.where(new,ab*(1-p['dip']),ab); epo=ep
         ub=np.where(ep,ub+DT/(p['tau_l']+DT)*(np.minimum(p['gl']*sp-ac,0.)-ub),np.where(on,ub,ub*(1-DT/(p['tau_r']+DT)))); ub=np.where(new,ab,ub)
         tau=np.where(ep,.04,np.where(on,p['tau_b'],.04)); tgt=ub
-        ab=ab+DT/(tau+DT)*(tgt-ab); tr=np.where((v<.05)&(r<0),p['t_rel'],np.maximum(tr-DT,0.)); hold=np.where(v<.05,(tr>0)&(hold|(r<0)),False); v=np.where(hold,0.,np.maximum(v+DT*(ac+ab),0.)); hist.append(v);hist.pop(0)
+        abo=ab; ab=ab+DT/(tau+DT)*(tgt-ab); ab=np.where(ep,np.maximum(ab,abo-p['rl']*DT),ab);  # EPB_01: slow pump map limits the build-up
+        tr=np.where((v<.05)&(r<0),p['t_rel'],np.maximum(tr-DT,0.)); hold=np.where(v<.05,(tr>0)&(hold|(r<0)),False); v=np.where(hold,0.,np.maximum(v+DT*(ac+ab),0.)); hist.append(v);hist.pop(0)
         vk=v*3.6; g=np.where((g==5)&(vk<33),4,np.where((g==4)&(vk<25),3,np.where((g==3)&(vk<17),2,g))); g=np.where((g==1)&(vk>14.5),2,np.where((g==2)&(vk>p['up2'])&((T-L>40)|(vk>28))&(ab>-.1),3,np.where((g==3)&(vk>33),4,np.where((g==4)&(vk>41),5,g))))
         if gear: g=np.maximum(q['g'][i0+k+1],1)
         V[k+1]=v

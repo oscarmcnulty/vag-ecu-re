@@ -155,6 +155,6 @@ Canonical version-controlled inputs (RE metadata, not firmware code):
   (`analysis/flash_protocol.md`).
 - `flash/flash_simos85.py` uses a payload encoding that CBOOT rejects.
 - How the ESP reacts when the engine keeps ACC active below 15 km/h (`maps/low_speed_floors.md`).
-- Conditions of diagnoses 290 and 291, and the unidentified stored-fault inputs (`maps/acc_flow.md` §9).
+- Conditions of diagnoses 290 and 291, and the unidentified stored-fault inputs (`maps/acc_flow.md` §10).
 - Remaining map catalog from the WinOLS `.ols` and the Funktionsrahmen into the A2L.
 - A bench read of SBOOT.

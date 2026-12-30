@@ -20,7 +20,7 @@ if ((axle_speed_a < 0x78) && (axle_speed_b < 0x78)) {   // both < 120 = 15.0 km/
 
 ### The ECD function it disables — `ecd_decel_pressure_calc` (FUN_0006de38)
 Reads `*flag_ecd_speed_avail(0x403da9) & 0x40`:
-- **bit6 == 0 (speed < 15 km/h) -> ZEROS the ECD brake-pressure setpoints** (iVar2+8/10/0xc = 0):
+- **bit6 == 0 (speed < 15 km/h) -> ZEROS the first three pump speed setpoints** (iVar2+8/10/0xc = 0):
   ECD produces no deceleration -> **ECD unavailable**.
 - bit6 == 1 (speed >= 15) -> computes ECD decel pressures (300..0xc80=3200..8000).
 

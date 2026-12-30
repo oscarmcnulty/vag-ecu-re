@@ -13,15 +13,14 @@ install unicorn capstone`.
    - type2=0x0800 vs type4=0x1500 → mode=**4** (larger wins); reversed → mode=**2**
    - single type-1 → mode=1. Exactly matches the static model.
 3. **Full brake path** (`exp_fullpath.py`): type-4 request 0x1000 → `decel_ctrl_top` → `ecd_mode`=4
-   → `ecd_state_machine` → **all 6 setpoints = 0x1000 (flat)** → `ecd_actuation_pipeline` runs and
-   writes only RAM (0x408xxx). Confirms mode-4 ⇒ flat setpoints end-to-end.
+   → `ecd_state_machine` → **all 6 setpoints = 0x1000 (flat)**. Confirms that mode 4 gives flat setpoints.
 4. **Calibration init** (`exp_calib.py`): `variant_cfg_select` (0x872cc) populates the calib
    pointers (0x40081c…) into flash calib blocks — per-variant at **0xb0510 / 0xb0bc4 / 0xb1278 /
    0xb192c** for codes 6/10/0x10/0x11. These are flash addresses (subtract 0x8014 for the `.bin`, see `RE_findings.md`); this
    car uses 0x11, fixed at compile time.
 
 5. **CAN brake requests** (`exp_epb_executor.py`, correct flash base): EPB_01 and TSK_02 from received value to arbiter winner, the
-   15 km/h cut-off of TSK_02, the standstill-hold level and the hold limit. Results in `decel_paths.md`.
+   15 km/h cut-off of TSK_02, the standstill-hold level, the hold limit and the pump speed map. Results in `decel_paths.md`.
 
 ## Limits
 - `Emu` loads the image at 0, so code that dereferences flash pointers reads the wrong bytes. Use `EmuTrue` for calibration or tables.

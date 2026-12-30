@@ -178,6 +178,7 @@ def main():
     tsk02_below_15()
     esp05_feedback()
     hold_level()
+    pump_map()
 
 
 def requests_vs_speed():
@@ -276,6 +277,21 @@ def hold_level():
     for l in (120, 930, 945, 1480):
         o = run(-0.55, l)[1]; print(f"  measured level {l:4d} at entry: hold level {o[0][1]}, tick 80 {o[-1][1]}, phase {o[0][2]:#x}")
     o = run(-0.55, 120, 1)[1]; print(f"  standstill flag already set: ramp {o[0][3]}, level {o[0][1]}")
+
+
+
+def pump_map():
+    """Pump speed target from the profile, looked up by the firmware (0x42730), against the fluid demand of a brake circuit."""
+    print("[8] pump speed target against fluid demand 0/200/400/800/1200/2000 (speed flag set)")
+    for name, sub, outs in (("TSK_02", 2, (0, 700, 1500)), ("EPB_01", 3, (0, 1500))):
+        for out in outs:
+            r = Rig(); e = r.e; assert e.call(0xa10d0, thumb=True)[0] == "OK"; r.motion(30, 0.0)
+            for a, v, n in ((0x405aba, 2, 1), (0x403e2a, sub, 2), (0x403da9, 0x40, 1), (0x403a7c, out, 2), (0x403a7e, 0, 2),
+                            (0x403a40, 200, 2), (0x403a04, 0x1000, 2), (0x403a84, 0x90, 2)): e.wr(a, v, n)
+            r.run(0x633fc); e.wr(0x405fcc, 0x403a14, 4); sp = []
+            for x in (0, 200, 400, 800, 1200, 2000):
+                e.wr(0x4021d0 + 0xd2, x, 2); res = e.call(0x42730, (0x4021d0,), thumb=False); assert res[0] == "OK", res; sp.append(res[1])
+            print(f"  {name} controller output {out:4d}: {sp}  pulse period/minimum on {[e.rd(0x403a14 + k, 1) for k in (0x10, 0x11, 0x12)]}")
 
 
 if __name__ == "__main__":

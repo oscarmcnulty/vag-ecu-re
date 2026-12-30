@@ -289,23 +289,18 @@ is all zero and coding it (cell 27 = 3) ends in status 3. The ACC_05 variant (dr
 `80141528`, hold logic in `8010a6ec`) exists in the code but is disabled by `0x80043bc6`/`0x80043caf`;
 enabling it switches the TSK_02 hold relay off.
 
-## 9. Open
-
-- Identity of the stored-fault inputs `a9d7`, `aa2c`, `aa6f`, `a9ed`, `aa30`, `aa4e`.
-- Exact conditions of diagnoses 290 and 291.
-- Brake-light and voltage inputs `a7bb`, `a7bd` and `b7f0` (used by the monitor) are not traced to a pin.
-
 ## 9. The whole loop as a model: request to vehicle speed
 
 `../model/long_model.py` closes the loop: it gets the state at one moment and the ACC_01 request, and computes speed from there without further log data.
 Parameters are in `../model/params.json`; `../model/extract.py` prepares the logs. Tested on 10 drives, each predicted with parameters fitted on
 other drives, up to 52 km/h and down to standstill. The structure was developed while looking at the same drives, so a new drive is the final test.
+Phases in which the ESP has already released the brake (hold limit, `decel_paths.md` §6 of the ESP) are left out.
 
 | ahead | rms | median | 90 % within | rms if the car followed the request exactly |
 |---|---|---|---|---|
-| 2 s | 0.66 km/h | 0.31 | 1.06 | 1.26 |
-| 5 s | 1.06 km/h | 0.48 | 1.69 | 2.15 |
-| 8 s | 1.15 km/h | 0.43 | 1.96 | 2.59 |
+| 2 s | 0.70 km/h | 0.37 | 1.11 | 1.35 |
+| 5 s | 1.15 km/h | 0.59 | 1.76 | 2.33 |
+| 8 s | 1.27 km/h | 0.61 | 2.21 | 2.89 |
 
 | stage | law | source |
 |---|---|---|
@@ -317,14 +312,20 @@ other drives, up to 52 km/h and down to standstill. The structure was developed 
 | gearbox | down 5-4 at 33, 4-3 at 25, 3-2 at 17 km/h; the ratio changes about 1 s after `GE_Zielgang`; converter open mostly in 1st and 2nd | car |
 | driveline, road | 0.63 of the engine force arrives when driving, 1.08 on overrun; 0.16 m/s² rolling | car |
 | brake above 20 km/h (TSK_02) | about 0.3 s without effect, then integral only with a 0.1 m/s² dead band | ESP code (emu), car |
-| brake below 20 km/h (EPB_01) | the relay starts it at 20 km/h on a negative request and ends it at zero; direct feed-forward, gain about 0.9 | ESP code (emu), car |
+| brake below 20 km/h (EPB_01) | the relay starts it at 20 km/h on a negative request and ends it at zero; direct feed-forward, gain about 0.9; grows by at most about 0.5 m/s³ (slow pump map, fitted 0.4-0.7) | ESP code (emu), car |
 
 **What matters for speed.** Removing the integrator from the model raises the 8 s error several times over; engine lag and brake build-up come next. The engine
 drag credit (§8) moves the brake call but hardly changes speed.
 
-**Takeover at 198 s, model with parameters from the other drives.** The car went 9.3 m further from 190.2 to 198.0 s than exact tracking of the request. Made ideal
-one at a time, the stages save: ESP brake build-up on TSK_02 2.3 m, engine lag 1.5 m, drag credit 0.6 m, handover at 20 km/h 0.4 m; all together 4.4 m. The
-rest is not split up: the controller itself and model error. The model ends at 4.8 km/h, the car at 8.6 km/h; it underestimates the braking shortfall and
+**Takeover at 198 s, model with parameters from the other drives.** The car went 9.1 m further from 190.2 to 198.0 s than exact tracking of the request. Made ideal
+one at a time, the stages save: ESP brake build-up on TSK_02 2.3 m, engine lag 1.4 m, drag credit 0.6 m, handover at 20 km/h 0.4 m; all together 4.5 m. The
+rest is not split up: the controller itself and model error. The model ends at 5.1 km/h, the car at 8.6 km/h; it underestimates the braking shortfall and
 the handover dip at strong requests.
 
 **Not covered.** Slope changes during the prediction, bumps, the 2-3 upshift point (22-34 km/h, varies), and driving above 52 km/h.
+
+## 10. Open
+
+- Identity of the stored-fault inputs `a9d7`, `aa2c`, `aa6f`, `a9ed`, `aa30`, `aa4e`.
+- Exact conditions of diagnoses 290 and 291.
+- Brake-light and voltage inputs `a7bb`, `a7bd` and `b7f0` (used by the monitor) are not traced to a pin.

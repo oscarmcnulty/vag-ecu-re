@@ -361,10 +361,12 @@ def _step(a):
 
 
 def _takeover(a):
-    q, gap = a; c = Chain(22.); v = vehicle(); o = []
+    q, gap, kph = a; c = Chain(kph); v = vehicle(); o = []; h = []      # kph (speed gates) stays fixed
     for i in range(110):
         c.cycle(*((q, None) if i < 70 else (None, None) if i < 70 + gap else (None, q)), v); o.append(c.acc)
-    return f"  TSK_02 -> EPB_01 at {q}, gap {20 * gap} ms: before {o[69]:.2f}, weakest after {max(o[70:]):.2f}, 0.2/0.4/0.8 s after {o[79]:.2f} {o[89]:.2f} {o[109]:.2f}"
+        h.append((c.e.rd(0x4021d0 + 0xce, 1), c.e.rds(0x4060e4)))
+    return (f"  TSK_02 -> EPB_01 at {q}, {kph} km/h, gap {20 * gap} ms: before {o[69]:.2f}, weakest after {max(o[70:]):.2f}, 0.2/0.4/0.8 s after"
+            f" {o[79]:.2f} {o[89]:.2f} {o[109]:.2f}; circuit mode/pump target before {h[69]}, 40 ms after {h[72]}")
 
 
 def chain():
@@ -372,7 +374,7 @@ def chain():
     from multiprocessing import Pool
     with Pool(min(6, os.cpu_count() or 1)) as p:
         a = p.map_async(_step, [(ch, q) for ch in ("tsk", "epb") for q in (-0.5, -1.0, -2.0)], 1)
-        b = p.map_async(_takeover, [(-0.6, 0), (-1.2, 0), (-2.4, 0), (-2.4, 5)], 1)
+        b = p.map_async(_takeover, [(-0.6, 0, 22), (-1.2, 0, 22), (-2.4, 0, 22), (-2.4, 5, 22), (-1.6, 0, 16), (-1.6, 0, 20), (-1.6, 0, 40)], 1)
         print("\n".join(a.get() + b.get()))
 
 

@@ -110,15 +110,26 @@ On the car `ESP_Verz_TSK_aktiv` follows the enable in 20-40 ms and nothing happe
 (car's sensor). While the request is still growing the car stays behind: in the takeover (route 000003f8, about -0.5 m/s³) by 0.35-0.6 m/s² above 20 km/h.
 The effect on speed and distance is in `../../../simos85/maps/acc_flow.md` §9.
 
-**EPB_01 starting while TSK_02 brakes gives a dip** [car, route 000003f8]. The relay starts EPB_01 at 20 km/h. With about -1.5 to -2.1 m/s²
-requested, the deceleration falls within 0.3 s (1.84 -> 1.22, 2.25 -> 1.38, 1.56 -> 1.31 m/s² on the ESP sensor) and needs 0.7-1.0 s
-to recover, although both requests stay equal. The converter opens and the 3-2 shift starts only 0.7-0.9 s after EPB_01,
-so they do not start it. With weak requests (above -1.2) no clear dip is seen.
+**EPB_01 starting while TSK_02 brakes firmly gives a dip** [car]. The relay starts EPB_01 at 20 km/h. In 11 handovers with more than 1.2 m/s² requested the deceleration (ESP sensor)
+falls from 1.49 to 1.22 m/s², starting about 100 ms after the switch, and takes 0.7-1.0 s to recover although both requests stay equal. Steady TSK_02 braking above 20 km/h does not show
+this (34 windows: 0.06 stronger, sd 0.13). Engine torque changes by about 1 Nm, the gear stays, and the converter opens only 0.7-0.9 s later, so the brakes lose the force, not the drivetrain.
 
-The emulated ESP software does not reproduce it. With equal constant requests from -0.6 to -2.4 m/s² the braking weakens by at most 0.08 m/s² after the switch. With the logged
-requests of the 17 handovers that can be compared, the 6 strong ones (below -1.2) weaken by 0.45 m/s² on average on the car and by 0.02 in the simulation, and the size of the dips is
-not related (correlation 0.14). A gap between the two requests would give such a dip (100 ms at -2.4: down to -0.93), but the logs contain none: in all strong
-handovers EPB_01 wins in the next cycle. What remains is outside the emulated part: valves, pump and fluid, a wrong pressure estimate, or the drivetrain.
+| brake force before the switch | n | change on the car | change in the emulated ESP |
+|---|---|---|---|
+| below 0.5 m/s² | 14 | 0.00 | 0.20 stronger |
+| 0.5-1.05 m/s² | 8 | 0.09 stronger | 0.24 stronger |
+| above 1.05 m/s² | 6 | **0.33 weaker** | 0.14 stronger |
+
+What it is not:
+- **Not missing overlap** [car, emu]. TSK_02 stays requested for 0.5-2 s after EPB_01 starts. The requests are never added: the stronger one wins, and EPB_01 wins in the next cycle.
+  Starting EPB_01 at 20, 17 or 15.5 km/h makes no difference in emulation. An EPB_01 request that is 0.1 weaker only moves the switch to 15 km/h, where TSK_02 ends. Without
+  overlap (EPB_01 from 14 km/h) braking falls to about zero for 0.3 s.
+- **Not a curve at 20 km/h** [emu]. The same handover gives identical braking, pump target and circuit mode from 16 to 40 km/h.
+
+What changes at the switch [emu]: with TSK_02 the pump keeps running (target at least 300) and the circuits are in mode 5 (+0xce). With EPB_01 they go to mode 14 within 40 ms, and the
+pump stops as soon as the estimate reaches the target. The commanded pressure and the ESP's estimate stay the same. **Likely cause, not proven**: the real pressure is higher while the pump pushes
+fluid through the regulating valve and drops when that flow ends, which the estimate does not contain. No CAN signal shows the wheel pressure, so the logs cannot confirm it. The recovery is
+slow because EPB_01 corrects a shortfall of 0.4 m/s² at 0.40 m/s³, TSK_02 at 1.04 (table above).
 
 ## 3a. The whole chain in closed loop [emu]
 `emu/exp_epb_executor.py chain` runs everything from the received value to the estimated brake force in firmware code, including the ESP's own acceleration measurement.

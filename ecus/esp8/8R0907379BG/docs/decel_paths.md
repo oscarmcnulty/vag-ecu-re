@@ -12,7 +12,7 @@ drive logs. Addresses are `.bin` offsets; flash *pointers* and calibration need 
 |---|---|---|---|
 | **TSK_02** 0x10C (engine ECU) | `TSK_Verzoeg_Anf`: cruise/ACC comfort braking | 2 | **no**, dropped between 15.1 and 14.9 km/h [emu], 15.0-15.2 [car] |
 | **EPB_01** 0x104 | `EPB_Verzoeg_Anf` + `EPB_Freig_Verzoeg_Anf`: "lever held" dynamic braking | 3 | **yes**, down to standstill [emu, car] |
-| **ACC_10** 0x117 | `ANB_Zielbrems_Teilbrems_Verz_Anf` + releases | 0x17 / 0x18 (0x14, 0x19) | stopped at 15 km/h with the bits we sent [car]; where it is stopped is not traced |
+| **ACC_10** 0x117 | `ANB_Zielbrems_Teilbrems_Verz_Anf` + releases | 0x17 / 0x18 (0x14, 0x19) | **yes, but only for 2.02 s**, then blocked until 20 s after the request ends (§3b) [emu, car] |
 
 ACC_01 and ACC_05 are not brake requests to this ECU: ACC_05 is not received, and ACC longitudinal reaches the ESP as TSK_02.
 
@@ -34,7 +34,7 @@ All three messages use the same static path. No runtime object table is involved
 - The bit positions match the DBC: 11 of 11 extracted ACC_10 fields, all TSK_02 and all EPB_01 fields.
 - All three are converted to the same unit, about **588 counts per m/s²**, negative = braking.
 - In ACC_10, `ANB_Teilbremsung_Freigabe` releases the 0x17 requester and `ANB_Zielbremsung_Freigabe` the 0x18 requester;
-  `AWV2_Freigabe`/`AWV2_Ruckprofil` go to 0x14. `AWV_Vorstufe`, `AWV_Halten` and `AWV1_ECD_Anlauf` are **not unpacked** here,
+  `AWV2_Freigabe`/`AWV2_Ruckprofil` go to 0x14, `AWV1_Anf_Prefill` to the prefill function `0x6274c` (§3b). `AWV_Vorstufe`, `AWV_Halten` and `AWV1_ECD_Anlauf` are **not unpacked** here,
   so no effect should be expected from them.
 
 ## 3. Arbitration and execution [code, emu]
@@ -115,33 +115,67 @@ requested, the deceleration falls within 0.3 s (1.84 -> 1.22, 2.25 -> 1.38, 1.56
 to recover, although both requests stay equal. The converter opens and the 3-2 shift starts only 0.7-0.9 s after EPB_01,
 so they do not start it. With weak requests (above -1.2) no clear dip is seen.
 
-The ESP software does not produce it [emu, whole chain with estimator]. With equal requests from -0.6 to -2.4 m/s² the braking only grows after the switch
-(-1.02 -> -1.08, -2.21 -> -2.26 after 0.2 s), because EPB_01 adds its direct part. A gap between the two requests would give such a dip (100 ms at -2.4: down to -0.92), but
-the logs contain none: in all strong handovers EPB_01 wins in the next cycle, and the replayed brake force does not dip together with the car (correlation -0.25 over
-23 handovers). What remains is outside the emulated part: valves, pump and fluid, a wrong pressure estimate, or the drivetrain.
+The emulated ESP software does not reproduce it. With equal constant requests from -0.6 to -2.4 m/s² the braking weakens by at most 0.08 m/s² after the switch. With the logged
+requests of the 17 handovers that can be compared, the 6 strong ones (below -1.2) weaken by 0.45 m/s² on average on the car and by 0.02 in the simulation, and the size of the dips is
+not related (correlation 0.14). A gap between the two requests would give such a dip (100 ms at -2.4: down to -0.93), but the logs contain none: in all strong
+handovers EPB_01 wins in the next cycle. What remains is outside the emulated part: valves, pump and fluid, a wrong pressure estimate, or the drivetrain.
 
 ## 3a. The whole chain in closed loop [emu]
-`emu/exp_epb_executor.py chain` runs everything from the received value to the estimated brake force in firmware code, with a simple vehicle (231 counts per m/s², 50 ms
-lag, no engine) and pump motor (40 ms lag). 18 km/h, request as a step:
+`emu/exp_epb_executor.py chain` runs everything from the received value to the estimated brake force in firmware code, including the ESP's own acceleration measurement.
+Simulated by us: the vehicle (231 counts per m/s², 50 ms lag, no engine) and the pump motor (40 ms lag).
 
-| request | half reached after | at 0.4 s | at 0.8 s | at 1.5 s |
-|---|---|---|---|---|
-| TSK_02 -0.5 / -1.0 / -2.0 | 0.32 / 0.30 / 0.30 s | -0.35 / -0.77 / -1.21 | -0.34 / -0.81 / -1.65 | -0.34 / -0.81 / -1.80 |
-| EPB_01 -0.5 / -1.0 / -2.0 | 0.24 / 0.30 / 0.40 s | -0.49 / -0.85 / -1.02 | -0.51 / -1.14 / -2.11 | -0.50 / -1.10 / -2.09 |
+**Measured acceleration** `0x403dd0` [code, emu]: `0x1194c` derives it from the wheel speed `0x406694` and filters it. After a step in deceleration it shows 63 % after
+0.24-0.28 s and 90 % after 0.42-0.46 s. The controller therefore works with an acceleration about a quarter of a second old, which makes it overshoot.
 
-TSK_02 stays 0.2 m/s² short, which is its dead band. EPB_01 gets there. The first 0.1 s passes while the pump runs up and the first fluid only closes the gap at the pads.
+18 km/h, request as a step:
 
-**Against the car**: 37 logged stops with TSK_02 and 25 with EPB_01, fed with the logged requests, speed and deceleration. Brake deceleration = measured minus modelled coasting.
-
-| | correlation | best delay | scatter | slope | offset |
+| request | half reached after | at 0.4 s | at 0.8 s | at 1.5 s | strongest |
 |---|---|---|---|---|---|
-| TSK_02 | 0.79 | 0.24 s | 0.28 m/s² | 0.65 | -0.15 m/s² |
-| EPB_01 | 0.88 | 0 | 0.41 m/s² | 0.55 | -0.55 m/s² |
+| TSK_02 -0.5 / -1.0 / -2.0 | 0.30 / 0.30 / 0.28 s | -0.45 / -0.97 / -1.65 | -0.56 / -1.12 / -1.99 | -0.51 / -1.04 / -2.02 | -0.61 / -1.14 / -2.10 |
+| EPB_01 -0.5 / -1.0 / -2.0 | 0.24 / 0.30 / 0.40 s | -0.56 / -0.89 / -1.02 | -0.65 / -1.40 / -2.41 | -0.59 / -1.29 / -2.28 | -0.65 / -1.40 / -2.42 |
 
-The course over time is right, the absolute level is not: slope and offset are off, most for EPB_01. Whether the coasting model at walking speed or the emulated force scale causes it is not separated.
+From a step TSK_02 passes the target and settles on it, so its dead band leaves no shortfall here. EPB_01 overshoots more and comes back slowly. The first 0.1 s passes while the
+pump runs up and the first fluid only closes the gap at the pads.
 
-**Timing** [code; period inferred]. One controller run per 4 fast ticks and 2 estimator runs is enforced by `0x8e6d0`, which reports an error otherwise. The controller alone, replayed on the
-same stops, fits a 20 ms period (scatter 0.28 m/s²) and not 10 ms (0.57), so a fast tick is 5 ms.
+**Against the car**: 38 logged braking phases of up to 4 s, above 5 km/h. The emulated ESP gets only the logged requests and brakes its own simulated car. Coasting comes from the driveline model, set to
+the logged deceleration just before braking.
+
+| | simulation: correlation | rms error | mean error | request alone: correlation | rms error |
+|---|---|---|---|---|---|
+| TSK_02 | 0.86 | 0.23 m/s² | -0.06 | 0.75 | 0.32 m/s² |
+| EPB_01 | 0.89 | 0.34 m/s² | -0.22 | 0.90 | 0.30 m/s² |
+
+For TSK_02 the simulation is better than assuming that the car follows the request. For EPB_01 it is not: it brakes 0.22 m/s² too much. The simulated speed error grows to
+0.7 / 1.4 / 2.3 km/h rms after 1 / 2 / 3 s, mostly too slow (mean -0.6 / -0.9 / -1.4). Not separated: coasting model, force scale, and the simple vehicle and pump.
+
+Feeding the logged acceleration instead of closing the loop cannot give the absolute brake force: the controller integrates every small difference between the real and the assumed
+brakes, and the force drifts away (up to 4.8 against 2 m/s² in an ACC_10 braking that the closed loop meets on average).
+
+**Timing** [code, car]. The controller period is 20 ms: the time limits of ACC_10 (§3b) agree with the car to one cycle. One controller run per 4 fast ticks and 2 estimator runs is enforced by
+`0x8e6d0`, so a fast tick is 5 ms.
+
+## 3b. ACC_10: partial braking and prefill
+**Partial braking** (`ANB_Teilbremsung_Freigabe`, requester `0x39932`, id 0x17) [emu: `exp_epb_executor.py acc10`; car: old test route 0000000c]:
+
+| rule | value | code |
+|---|---|---|
+| longest braking | 101 cycles = **2.02 s**. A variant with 3.6 s needs bit 30 of `0x405530`, which the receive code always clears | `0x39932`: > 100 |
+| blocked afterwards | until **20 s after the request has ended**; a refused request in between starts the 20 s again | `0x398c8`: 1000 cycles |
+| speed | below 38 km/h; no lower limit found down to 3 km/h | `0x8e850`: 0x261 |
+| speed lost in one braking | at most about 16 km/h | `0x39932`: 0xff |
+| strength | up to -4.48 m/s² at 5-37 km/h; stronger requests get target 0 | curve at `0xacea0` |
+| `ANB_Zielbremsung_Freigabe` alone | no braking at 13 and 25 km/h | `0x4b240` |
+
+The car confirms it: 8 requests between 11 and 15 km/h, 3 braked for exactly 2.02 s each (13.2 -> 2.9 km/h at -2 m/s² with no other request active), 5 refused. The firmware
+replayed over the whole drive gives the same 3 brakings to within 20 ms and the same 5 refusals. ESP_05 bit 30 (`ESP_Bremsruck_AWV2`) is 1 in
+exactly the 101 frames of each braking and 0 in the refused requests.
+
+**Prefill** (`AWV1_Anf_Prefill`, `0x6274c`) [emu]: from idle the pump target goes to 1500 for a moment, practically without deceleration (0.03 m/s²). While the ESP is already braking on
+request the bit is ignored.
+
+**In the logged drives** the factory radar sends ACC_10 all the time (50 per second) and the comma passes it on. In 238 000 frames (79 minutes) it never asked for braking. The only non-idle
+event is the prefill bit for 1.6 s in the takeover of route 000003f8, 0.6 s after the dip at 20 km/h and with the ESP already braking; ESP_05 `ESP_Prefill_ausgeloest` stayed 0.
+ACC_10 therefore has no part in the TSK_02/EPB_01 results of this document.
 
 ## 4. Response to EPB_01 while moving [car]
 Fit over 66 windows, 216 s, 8 routes, 4-15 km/h, no pedals:
@@ -200,7 +234,7 @@ For an indefinite hold, hand over to the parking brake (`autohold_and_standstill
 - **Mode 4 / "ANB" (`0x4bf3c`).** It arms when `0x4066e0` >= 0x461. That variable is the mean wheel speed in 1/16 km/h (`0x90520` averages
   the four wheels 1:1; its floor is 2.75 and its limit 360 km/h), so the arm condition is **70 km/h**. It is not a deceleration of
   1.12 m/s² and not a low-speed brake path. No link from ACC_10 to it was found; the `anb_*` names are historical.
-- Why ACC_10 braking ended at 15 km/h on car. Its requesters did not engage in emulation because not all inputs are seeded.
+- The ACC_10 target-braking requester 0x18 did not engage in emulation at 13 and 25 km/h; the code asks for more than 15 km/h, a strong request and further conditions that were not seeded. `AWV2_Ruckprofil` (id 0x14) engaged briefly at 25 km/h but was not examined further.
 - What causes the dip at the EPB_01 takeover (§3). It grows with the request (correlation 0.57 over 20 handovers), but nearly all strong handovers are in one drive.
 - How the wheel valve commands reach the solenoids, and how well the pressure estimate matches the real pressure.
 - What puts the state of `0x4059e0` to 1, the second source of `ECD_Fehler`.

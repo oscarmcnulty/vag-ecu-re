@@ -382,7 +382,7 @@ lateral and longitudinal control on the Audi B8 Q5 / MLB platform.
 | 0x086 | LWI_01 | `LWI_Lenkradwinkel` (steering angle, 0.1 deg/bit), `LWI_VZ_Lenkradwinkel` (sign), `LWI_Lenkradw_Geschw` (steering rate) | RX | **Steering angle sensor** |
 | 0x11D | LH_EPS_02 | `EPS_Lenkmoment` (steering torque), `EPS_Bereitschaft` | RX | EPS torque + readiness |
 | 0x126 | HCA_01 | `HCA_Lenkmoment_Soll` (desired steering torque), `HCA_Funktionsstatus` | RX | **Lateral control input** (from front sensor) |
-| 0x117 | ACC_10 | `ANB_Zielbrems_Teilbrems_Verz_Anf` (AEB target decel), `ANB_*_Freigabe` | RX | AEB/ANB braking; stopped at 15 km/h on car |
+| 0x117 | ACC_10 | `ANB_Zielbrems_Teilbrems_Verz_Anf` (AEB target decel), `ANB_*_Freigabe` | RX | AEB/ANB partial braking, below 38 km/h, 2.02 s at most, see `decel_paths.md` §3b |
 | 0x109 | ACC_01 | `ACC_Sollbeschleunigung_Gradient` | RX | No brake request traced; comfort braking arrives as TSK_02 |
 
 ### Supplementary for openpilot

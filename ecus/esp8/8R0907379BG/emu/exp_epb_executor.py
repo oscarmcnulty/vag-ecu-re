@@ -7,8 +7,8 @@
   standstill: 0x5d0f8 -> 0x45060 -> 0x5497c -> hold level generator 0x43228
   chain: arbiter output -> axle split -> wheel pressure -> valves/pump -> volume estimator -> measured brake level
 Seeded by hand (not produced by emulated code): mode bytes, vehicle accel and speeds, standstill flags. Sections 1-8
-also seed the brake level; sections 9 and 10 let the firmware estimate it.
-usage: exp_epb_executor.py [main] [chain] [shortfall_rate]     (default: all)
+also seed the brake level; section 9 lets the firmware estimate it and measure the acceleration (0x1194c).
+usage: exp_epb_executor.py [main] [chain] [shortfall_rate] [acc10]     (default: all)
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -312,6 +312,7 @@ class Chain(Rig):
     def __init__(self, kph):
         super().__init__()
         e = self.e; self.kph = kph; self.rpm = self.force = self.acc = 0.
+        self.vw = kph                   # wheel speed the firmware differentiates; kph (speed gates) stays fixed
         assert e.call(0x872cc, (0x11,))[0] == "OK"; e.call(0xa10d0, thumb=True)
         e.wr(0x405cae, 0x10, 1); self.rx(frame(0, 0))
         for a, v in ((0x400804, 8), (0x400805, 4), (0x400806, 2)): e.wr(a, v, 1)
@@ -321,6 +322,11 @@ class Chain(Rig):
         for a, n in ((0x405d1b, 0x15), (0x405c89, 7), (0x405dcc, 0x10), (0x405dff, 6)): e.uc.mem_write(a, b"\x10" * n)
         e.wr(0x405df2, 0, 2); e.wr(0x405df4, 0x40, 1); e.wr(0x4060b8, e.rd(0x4060b8) | 0x10000)
         e.wr(0x407fe6, 10, 1); e.wr(0x407fe8, min(255, int(self.rpm / 36.95)), 1)      # pump voltage
+
+    def measure(self):
+        """firmware 0x1194c: acceleration 0x403dd0 from the wheel speed, brake level 0x403df0 from the wheel estimates"""
+        e = self.e; e.wr(0x406694, int(self.vw * 2**17)); assert e.call(0x1194c, maxinsn=400_000)[0] == "OK"
+        self.seed(); e.writes.clear()   # it also derives the speed 0x40407c, from wheel inputs that are not seeded
 
     def cycle(self, tsk=None, epb=None, plant=None):
         """one controller period; plant(force) -> vehicle acceleration, called after every fast tick"""
@@ -332,13 +338,12 @@ class Chain(Rig):
                 if f == 0x8e6d0: self.seed()    # it copies the run-mode requests
             self.rpm += (max(0, e.rds(0x4060e4)) - self.rpm) * .1175
             if i == 0:
-                self.seed(); e.wr(0x403df0, sum(e.rds(w + 0x5b0) for w in WHEELS) * 0x241 >> 10, 2)
-                e.wr(0x403dd0, int(self.acc * LSB) & 0xffff, 2); self.rx(frame(epb or 0, epb is not None))
+                self.seed(); self.measure(); self.rx(frame(epb or 0, epb is not None))
                 e.wr(0x408a7a, int((tsk or 0) * LSB) & 0xffff, 2); e.wr(0x408a7d, tsk is not None, 1); e.wr(0x408a7c, 1, 1)
                 self.run(0x2c554, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044, 0xa0ddc)
             if i in (0, 2): self.seed(); self.run(0xa1c98, 0xa0276)
             self.force = sum(e.rds(w + 0x5aa) for w in WHEELS) * 577 / 1024
-            self.acc = plant(self.force)
+            self.acc = plant(self.force); self.vw += self.acc * 3.6 * .005
 
 
 def vehicle():
@@ -347,21 +352,28 @@ def vehicle():
     return f
 
 
+def _step(a):
+    ch, q = a; c = Chain(18.); v = vehicle(); o = []; m = []
+    for _ in range(100): c.cycle(**{ch: q}, plant=v); o.append(c.acc); m.append(c.e.rds(0x403dd0) / LSB)
+    t = next((20 * (i + 1) for i, a in enumerate(o) if a < .5 * q), None); g = c.e.rds; w = WHEELS[0]
+    return (f"  {ch} {q:+.1f}: half after {t} ms, at 0.2/0.4/0.8/1.5/2.0 s {[round(o[i], 2) for i in (9, 19, 39, 74, 99)]}, strongest {min(o):.2f},"
+            f" ESP's own measurement at 0.4/0.8 s {m[19]:.2f} {m[39]:.2f}, end: output {g(0x403a76)}, wheel target/estimate {g(w + 0x322)}/{g(w + 0x364)}")
+
+
+def _takeover(a):
+    q, gap = a; c = Chain(22.); v = vehicle(); o = []
+    for i in range(110):
+        c.cycle(*((q, None) if i < 70 else (None, None) if i < 70 + gap else (None, q)), v); o.append(c.acc)
+    return f"  TSK_02 -> EPB_01 at {q}, gap {20 * gap} ms: before {o[69]:.2f}, weakest after {max(o[70:]):.2f}, 0.2/0.4/0.8 s after {o[79]:.2f} {o[89]:.2f} {o[109]:.2f}"
+
+
 def chain():
     print("[9] closed loop at 18 km/h: request -> controller -> wheel pressure -> pump -> estimator -> vehicle (no engine)")
-    for ch in ("tsk", "epb"):
-        for q in (-0.5, -1.0, -2.0):
-            c = Chain(18.); v = vehicle(); o = []
-            for _ in range(75): c.cycle(**{ch: q}, plant=v); o.append(c.acc)
-            t = next((20 * (i + 1) for i, a in enumerate(o) if a < .5 * q), None)
-            g = c.e.rds; w = WHEELS[0]
-            print(f"  {ch} {q:+.1f}: half after {t} ms, at 0.2/0.4/0.8/1.5 s {[round(o[i], 2) for i in (9, 19, 39, 74)]}, end: output"
-                  f" {g(0x403a76)}, wheel target/estimate {g(w + 0x322)}/{g(w + 0x364)}, pump target {g(0x4060e4)}")
-    for q, gap in ((-0.6, 0), (-1.2, 0), (-2.4, 0), (-2.4, 5)):
-        c = Chain(22.); v = vehicle(); o = []
-        for i in range(100):
-            c.cycle(*((q, None) if i < 60 else (None, None) if i < 60 + gap else (None, q)), v); o.append(c.acc)
-        print(f"  TSK_02 -> EPB_01 at {q}, gap {20 * gap} ms: before {o[59]:.2f}, weakest after {max(o[60:]):.2f}, 0.2/0.8 s after {o[69]:.2f} {o[99]:.2f}")
+    from multiprocessing import Pool
+    with Pool(min(6, os.cpu_count() or 1)) as p:
+        a = p.map_async(_step, [(ch, q) for ch in ("tsk", "epb") for q in (-0.5, -1.0, -2.0)], 1)
+        b = p.map_async(_takeover, [(-0.6, 0), (-1.2, 0), (-2.4, 0), (-2.4, 5)], 1)
+        print("\n".join(a.get() + b.get()))
 
 
 def shortfall_rate():
@@ -379,8 +391,76 @@ def shortfall_rate():
         print(f"  {ch}: {r}")
 
 
+def frame10(decel, teil=1, ziel=0, prefill=0):
+    return (round((decel + 20.016) / .024) << 29 | teil << 28 | ziel << 39 | prefill << 16).to_bytes(8, "little")
+
+
+class Acc10(Rig):
+    """ACC_10 (0x117) through receive code and requesters, in the order of the 20 ms task 0x9d16c"""
+    def __init__(self, kph):
+        super().__init__()
+        for a in (0x405cae, 0x405ca2, 0x405ca8): self.e.wr(a, 0x10, 1)
+        self.rx(frame(0, 0)); self.go(kph, frame10(0, 0))
+        for _ in range(400): self.go(kph)               # 0x66478 needs 350 cycles after start
+
+    def go(self, kph, fr=None):
+        e = self.e; e.writes.clear(); self.speed(kph); e.wr(0x40407c, int(kph * 8), 2)
+        if fr is not None:
+            e.uc.mem_write(0x405f68 + 0x13, fr); e.wr(STACK_BASE + STACK_SIZE - 0x400 + 0x148, 0x404084)
+            self.snippet(0x8302, 0x846e, {UC_ARM_REG_R6: 0x405f68 + 0x12, UC_ARM_REG_R0: 0xb2034, UC_ARM_REG_R4: 0xb2030})
+            self.snippet(0x556e, 0x55f8, {})
+        self.run(0x2c554, 0x8e850, 0x2fbfc, 0x39932, 0x4b240, 0x66478, 0x8e8ca, 0x44ae4, 0x5d0f8, 0x457c0, 0x57044, 0x64ce4)
+        return e.rd(0x403e20, 2), e.rds(0x403ddc) / LSB
+
+    def would_accept(self, kph, fr):
+        m = bytes(self.e.uc.mem_read(0x400000, 0x10000)); w, t = self.go(kph, fr); self.e.uc.mem_write(0x400000, m)
+        return w == 0x17 and t < -.1        # a request that is too strong wins with target 0
+
+
+def _acc10(job):
+    k, a = job
+    if k == "duration":
+        r = Acc10(a); o = [r.go(a, frame10(-2.) if i == 0 else None) for i in range(150)]
+        return f"  -2.0 m/s2 at {a} km/h: winner ids {sorted({x[0] for x in o})}, braked {sum(x[0] == 0x17 for x in o)} cycles, target {o[5][1]:.2f}"
+    if k == "drop":
+        r = Acc10(37.); v = 37.
+        for i in range(101):
+            if r.go(v, frame10(-4.) if i == 0 else None)[0] != 0x17: break
+            v -= .35
+        return f"  -4.0 from 37 km/h, losing 17.5 km/h per s: stopped after {i} cycles at {v + .35:.1f} km/h"
+    if k == "limit":
+        r = Acc10(13); lo, hi = -9., -1.
+        while hi - lo > .03:
+            q = (lo + hi) / 2; lo, hi = (lo, q) if r.would_accept(13, frame10(q)) else (q, hi)
+        return f"  strongest accepted request {hi:.2f} m/s2 (at 13 km/h)"
+    if k == "bits":
+        r = Acc10(13); return f"  accepted: only Teilbremsung {r.would_accept(13, frame10(-2., 1, 0))}, only Zielbremsung {r.would_accept(13, frame10(-2., 0, 1))}, both {r.would_accept(13, frame10(-2., 1, 1))}"
+    r = Acc10(13)
+    for i in range(a): r.go(13, frame10(-2.) if i == 0 else None)
+    for n in range(1300):
+        r.go(13, frame10(0, 0) if n == 0 else None)
+        if n % 10 == 9 and r.would_accept(13, frame10(-2.)): break
+    return f"  request held {a} cycles, then released: accepted again after {(n + 1) / 50:.1f} s"
+
+
+def acc10():
+    print("[11] ACC_10 partial braking (arbiter id 0x17 = 23), 20 ms cycles")
+    from multiprocessing import Pool
+    with Pool(min(8, os.cpu_count() or 1)) as p:
+        print("\n".join(p.map(_acc10, [("duration", k) for k in (5, 13, 25, 37.5, 38.5)] + [(k, 0) for k in ("drop", "limit", "bits")] + [("gap", 50), ("gap", 400)], 1)))
+    for ch, q in ((None, 0), ("epb", -1.5)):
+        c = Chain(18.); v = vehicle(); e = c.e; run, seed, on, seen = c.run, c.seed, [0], []
+        c.seed = lambda: (seed(), e.wr(0x405ca0, 0x10, 1))
+        def with_prefill(*f):
+            if f[0] == 0x2c554: e.wr(0x408a8b, on[0], 1); f = (0x2c554, 0x6274c) + f[1:]
+            run(*f)
+        c.run = with_prefill
+        for i in range(60): on[0] = i >= 40; c.cycle(**({ch: q} if ch else {}), plant=v); seen.append(e.rds(0x4060e4))
+        print(f"  prefill bit from cycle 40 while {'braking' if ch else 'idle'}: wheel requests {e.uc.mem_read(0x407c10, 4).hex()}, pump target before/after {seen[39]}/{max(seen[40:])}, deceleration {c.acc:.2f}")
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         for n in sys.argv[1:]: globals()[n]()
     else:
-        main(); chain(); shortfall_rate()
+        main(); chain(); shortfall_rate(); acc10()

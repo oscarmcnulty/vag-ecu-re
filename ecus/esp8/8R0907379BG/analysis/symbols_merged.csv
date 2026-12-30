@@ -360,15 +360,15 @@ address,name,type,comment,source
 0x00405e79,epb01_verzoeg_anf_raw,LABEL,"EPB_01 byte2 EPB_Verzoeg_Anf, unpacked at 0x7ee8; scaled at 0x4628 to 0x408a82.",re-trace
 0x0040550c,epb_decel_target,LABEL,Conditioned EPB_Verzoeg_Anf (~588 counts per m/s2); consumed by epb_brake_state_machine 0x5d0f8.,re-trace
 0x00407fba,epb_brake_state,LABEL,"EPB brake state struct: +0 target, +2 hold counter, +0xa state bits, +0xd allowed transitions, +0xe flags (bit15=enable).",re-trace
-0x00039932,acc10_teilbrems_requester,FUNCTION,"ACC_10 partial-braking requester -> 0x407514, arbiter id 0x17. Traced in code, not emulated.",re-trace
+0x00039932,acc10_teilbrems_requester,FUNCTION,"ACC_10 partial braking requester (arbiter id 0x17): brakes at most 101 cycles = 2.02 s, then locked until 20 s after the request ends. Emulated, 8 of 8 logged requests reproduced. See docs/decel_paths.md 3b.",re-trace
 0x00043228,hold_level_generator,FUNCTION,"Generates the type-1 request 0x403fa4 (state 0x407740). Standstill hold: level cal[+0x11e]*0x51a>>12 = 1501, ramp 1000 (700 with standstill flag). See docs/decel_paths.md.",re-trace
 0x00044ae4,tsk02_brake_requester,FUNCTION,"TSK_02 comfort request -> struct 0x407580, arbiter id 2. Needs mean wheel speed above 0xF0 = 15 km/h (emulated: active at 15.1, off at 14.9). See docs/decel_paths.md.",re-trace
-0x0004b240,acc10_zielbrems_requester,FUNCTION,"ACC_10 target-braking requester -> 0x407536, arbiter id 0x18; contains a 0xF0 (15 km/h) speed condition. Traced in code, not emulated.",re-trace
+0x0004b240,acc10_zielbrems_requester,FUNCTION,"ACC_10 target-braking requester -> 0x407536, arbiter id 0x18; contains a 0xF0 (15 km/h) speed condition. Emulated at 13 and 25 km/h: the release bit alone does not brake; full conditions not seeded.",re-trace
 0x00090520,wheel_speed_mean_calc,FUNCTION,Averages the four wheel speeds 1:1 (emulated) into wheel_speed_mean 0x4066e0.,re-trace
 0x000907e0,kwp_table_b_handler_23_3d,FUNCTION,Entry for SID 0x23 and 0x3D in kwp_service_table_b (flash 0x987f4 - 0x8014). Behaviour not traced yet.,re-trace
 0x0040551a,tsk02_decel_target,LABEL,"Conditioned TSK_Verzoeg_Anf, about 588 counts per m/s2; enable 0x4055e6 bit4.",re-trace
 0x0040551c,acc10_decel_target,LABEL,"Conditioned ACC_10 decel request, about 588 counts per m/s2; releases in 0x405530.",re-trace
-0x00405530,acc10_release_bits,LABEL,"Conditioned ACC_10 releases: bit31 Teilbremsung, bit28 Zielbremsung, bit27 AWV2.",re-trace
+0x00405530,acc10_release_bits,LABEL,"Conditioned ACC_10 releases: bit31 Teilbremsung, bit30 always 0, bit29 Prefill, bit28 Zielbremsung, bit27 AWV2, bit26 CM_Anforderung.",re-trace
 0x00405e92,acc10_verz_anf_raw,LABEL,"ACC_10 ANB_Zielbrems_Teilbrems_Verz_Anf (bit 29, 10 bits).",re-trace
 0x00405e94,acc10_zielbrems_freigabe_raw,LABEL,ACC_10 ANB_Zielbremsung_Freigabe (bit 39).,re-trace
 0x00405f54,tsk02_rx_shadow,LABEL,"TSK_02 (0x10C) frame shadow, unpacked to 0x405e6f..74.",re-trace
@@ -389,7 +389,7 @@ address,name,type,comment,source
 0x00025184,pump_motor_run,FUNCTION,"Pulse control of the pump motor to pump_speed_target.",re-trace
 0x004060e4,pump_speed_target,LABEL,"Pump speed target, 0 = off, limited to 300-6000 in mode 7.",re-trace
 0x004060cc,pump_mode,LABEL,"Pump mode; 7 = speed from the brake control struct curve.",re-trace
-0x0001194c,measured_brake_level_calc,FUNCTION,Sums the estimated wheel forces to axles 0x403dec/0x403dee and total 0x403de8; level 0x403df0 = total * 0x241 / 1024.,re-trace
+0x0001194c,measured_brake_level_calc,FUNCTION,"Sums the estimated wheel forces to axles 0x403dec/0x403dee and total 0x403de8; level 0x403df0 = total * 0x241 / 1024. Also computes the measured acceleration 0x403dd0 from the wheel speed 0x406694 (63 % after about 0.25 s).",re-trace
 0x00016d8c,wheel_pressure_target_calc,FUNCTION,"Wheel pressure target +0x322 = cal[0] * brake force / 16 (cal[0] 48 front, 91 rear), 65.36 counts/bar.",re-trace
 0x00016e58,circuit_pressure_target_calc,FUNCTION,Circuit target +0xa8 = larger target of its two wheels.,re-trace
 0x000599fc,brake_force_split,FUNCTION,"Splits the total 0x405ab8 between axles (0x87fb4, 0x88040) and wheels (0x9ead4).",re-trace
@@ -411,3 +411,6 @@ address,name,type,comment,source
 0x0040545c,driver_brake_pressure,LABEL,"Driver (master cylinder) pressure, 65.36 counts/bar, from 0x5ee10; copied by 0x24964 to 0x4060ee. 0x40545e = the brake force it gives.",re-trace
 0x00405ab8,brake_force_total,LABEL,"Total brake force demand after the typed arbitration, input of the axle split 0x599fc. Same unit as the controller output 0x403a76.",re-trace
 0x00405e01,hydraulic_run_mode,LABEL,"Run mode of the hydraulics: 1 off, 2/3/5 partial, 0x10 normal. Follows the request 0x405c8c after a delay (0x6f8a4).",re-trace
+0x000398c8,acc10_partial_lock_timer,FUNCTION,"Lock timer after ACC_10 partial braking: 1000 cycles = 20 s, restarted by a refused request.",re-trace
+0x0008e850,acc10_arm_conditions,FUNCTION,"Arms the ACC_10 requesters (permission bits 0x407512): speed below 0x261 = 38 km/h and no request present yet.",re-trace
+0x0006274c,acc10_prefill,FUNCTION,"ACC_10 AWV1_Anf_Prefill (0x405530 bit29): short pump run from idle, output 0x407c10; ignored while braking on request.",re-trace
